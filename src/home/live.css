@@ -1,0 +1,20 @@
+footer nav{justify-content:flex-end;column-gap:clamp(18px,2vw,34px);row-gap:12px}
+footer .legal{font-size:.875rem;color:var(--sub)}
+#inquiryBody{overflow:auto;overscroll-behavior:contain;outline:none;padding:30px var(--pad) 48px;scrollbar-width:thin;scrollbar-color:#555 transparent}
+#inquiryTitle{font-size:clamp(1.95rem,4vw,2.55rem);margin:8px 0 16px}
+#inquiryBody .eyebrow{font-size:.875rem}
+#inquiryBody p:not(.eyebrow){line-height:1.55;color:#d0d0ce;margin:10px 0 20px}
+#inquiryBody fieldset{margin:0;padding:0;border:0;min-width:0}
+#inquiryBody .inquiry-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+#inquiryBody label{display:flex;flex-direction:column;gap:8px;font-size:.95rem;min-width:0}
+#inquiryBody label:has([name="email"]),#inquiryBody label:has([name="vehicle"]){grid-column:1/-1}
+#inquiryBody small,#inquiryBody .contact-note,#inquiryBody .inquiry-required{font-size:.9rem;color:var(--sub)}
+#inquiryBody .inquiry-required{border-top:1px solid var(--rule);padding-top:17px}
+#inquiryBody .inquiry-date-placeholder{display:none}
+#inquiryBody .workshop-sr-only,#inquiryBody .inquiry-trap{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#inquiryBody .gateway-button{display:block;width:100%;border-radius:100px;background:linear-gradient(110deg,#f3d9a0,#e3ba70);color:#110f0b;font-size:1rem;text-align:center;padding:15px 20px;font-weight:575}
+#inquiryBody .gateway-button:hover{background:#ffde9e}
+#inquiryBody a{color:var(--gold);text-decoration:underline;text-underline-offset:3px}
+#inquiryBody [role=alert],#inquiryBody .inquiry-success{padding:18px;margin:18px 0;border-radius:16px;background:#d3b57d10;color:var(--accent);overflow-wrap:anywhere}
+@media(max-width:840px){footer nav{justify-content:flex-start}}
+@media(max-width:520px){#inquiryBody .inquiry-grid{grid-template-columns:1fr}}

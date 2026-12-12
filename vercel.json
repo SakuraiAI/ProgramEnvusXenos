@@ -9,43 +9,43 @@
   "rewrites": [
     {
       "source": "/servisni-aplikace",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/sakura-corporation",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/autoservis/dokumenty",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/tuning",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/revenant",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/luna",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/xeno",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/novinky/:slug",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/novinky",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/autoservis",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/technologie",
@@ -85,19 +85,19 @@
     },
     {
       "source": "/projekty",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/o-nas",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/kontakt",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/poptavka",
-      "destination": "/index.html"
+      "destination": "/portal.html"
     },
     {
       "source": "/services",

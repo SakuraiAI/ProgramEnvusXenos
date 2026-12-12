@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_REQUEST_BYTES, validEmail } from "../shared/inquiry.js";
 
-export default function ServiceInquiry() {
- const selectedService = new URLSearchParams(window.location.search).get("sluzba")?.slice(0, 100) || "";
+export default function ServiceInquiry({ initialService, initialDescription = "", embedded = false }) {
+ const selectedService = initialService ?? (new URLSearchParams(window.location.search).get("sluzba")?.slice(0, 100) || "");
  const [requestedDate, setRequestedDate] = useState("");
  const [sending, setSending] = useState(false);
  const [sent, setSent] = useState(null);
@@ -52,10 +52,10 @@ export default function ServiceInquiry() {
   finally { pending.current = false; setSending(false); }
  }
  return <section className="portal-document">
-  <p className="portal-eyebrow">PGEX AUTOSERVIS</p><h1>Servisní poptávka</h1><p className="portal-lead">Řekněte nám, co vaše auto potřebuje. Společně domluvíme další postup.</p>
-  <ol className="inquiry-process"><li><span>01</span><strong>Popíšete požadavek</strong><p>Vozidlo, závada a termín, který vám vyhovuje.</p></li><li><span>02</span><strong>Domluvíme podrobnosti</strong><p>Upřesníme rozsah práce a dostupný termín.</p></li><li><span>03</span><strong>Potvrdíme návštěvu</strong><p>Samotná poptávka ještě není rezervací.</p></li></ol>
+  {!embedded && <><p className="portal-eyebrow">PGEX AUTOSERVIS</p><h1>Servisní poptávka</h1><p className="portal-lead">Řekněte nám, co vaše auto potřebuje. Společně domluvíme další postup.</p>
+  <ol className="inquiry-process"><li><span>01</span><strong>Popíšete požadavek</strong><p>Vozidlo, závada a termín, který vám vyhovuje.</p></li><li><span>02</span><strong>Domluvíme podrobnosti</strong><p>Upřesníme rozsah práce a dostupný termín.</p></li><li><span>03</span><strong>Potvrdíme návštěvu</strong><p>Samotná poptávka ještě není rezervací.</p></li></ol></>}
   <form className="service-inquiry" onSubmit={sendInquiry} aria-busy={sending}>
-   <h2>Údaje k poptávce</h2><p className="inquiry-required">Povinné údaje jsou označené hvězdičkou.</p>
+   {!embedded && <h2>Údaje k poptávce</h2>}<p className="inquiry-required">Povinné údaje jsou označené hvězdičkou.</p>
    <fieldset disabled={sending || Boolean(sent)}>
     <legend className="workshop-sr-only">Kontaktní údaje a požadavek na servis</legend>
     <div className="inquiry-trap" aria-hidden="true"><label>Web<input name="website" tabIndex={-1} autoComplete="off"/></label></div>
@@ -67,13 +67,13 @@ export default function ServiceInquiry() {
      <label>Služba (nepovinné)<input name="service" defaultValue={selectedService} placeholder="Např. výměna oleje" maxLength={100}/></label>
      <label>Požadovaný termín (nepovinné)<span className="inquiry-date-field" data-empty={!requestedDate}><input name="date" type="date" value={requestedDate} onChange={event => setRequestedDate(event.target.value)}/><span className="inquiry-date-placeholder" aria-hidden="true">Vyberte datum</span></span></label>
     </div>
-    <label>Co potřebujete vyřešit? *<textarea name="description" rows={5} required maxLength={1500} placeholder="Popište závadu, její projevy nebo požadovanou údržbu."/></label>
+    <label>Co potřebujete vyřešit? *<textarea defaultValue={initialDescription} name="description" rows={5} required maxLength={1500} placeholder="Popište závadu, její projevy nebo požadovanou údržbu."/></label>
    </fieldset>
-   <p className="contact-note">Údaje použijeme k vyřízení vaší poptávky. Podrobnosti najdete v <a href="/ochrana-osobnich-udaju.html">informacích o zpracování osobních údajů</a>. Odesláním ani e-mailovým potvrzením ještě nevzniká rezervace termínu.</p>
-   <button className="gateway-button" type="submit" disabled={sending || Boolean(sent) || retrySeconds > 0}>{sending ? "Odesílání…" : sent ? "Poptávka odeslána" : retrySeconds > 0 ? `Zkusit znovu za ${retrySeconds} s` : "Odeslat servisní poptávku →"}</button>
+   <p className="contact-note">Údaje použijeme k vyřízení vaší poptávky. Podrobnosti najdete v <a href="/ochrana-osobnich-udaju.html" target="_blank" rel="noopener noreferrer">informacích o zpracování osobních údajů</a>. Odesláním ani e-mailovým potvrzením ještě nevzniká rezervace termínu.</p>
+   <button className="gateway-button" type="submit" disabled={sending || Boolean(sent) || retrySeconds > 0}>{sending ? "Odesílání…" : sent ? "Poptávka odeslána" : retrySeconds > 0 ? `Zkusit znovu za ${retrySeconds} s` : embedded ? "Odeslat servisní poptávku" : "Odeslat servisní poptávku →"}</button>
    {sent && <div className="inquiry-success" role="status" tabIndex={-1} ref={resultRef}><strong>Děkujeme, poptávka byla přijata k odeslání do servisu.</strong><p>Ozveme se na uvedený telefon a domluvíme podrobnosti. Termín platí až po našem potvrzení.</p>{sent.email && <p>{sent.confirmation === "accepted" ? `Potvrzení přijetí jsme předali k odeslání na ${sent.email}. Pokud nedorazí, zkontrolujte i složku spam.` : "Potvrzovací e-mail se nepodařilo potvrdit, ale poptávka pro servis už byla přijata. Znovu ji neposílejte; ozveme se vám telefonicky."}</p>}</div>}
    {error && <p role="alert" tabIndex={-1} ref={resultRef}>{error} Údaje zůstaly ve formuláři. Kontakt: <a href="mailto:programenvus@gmail.com">programenvus@gmail.com</a> · <a href="tel:+420737781046">+420 737 781 046</a></p>}
   </form>
-  <aside className="inquiry-help inquiry-help-refined" aria-labelledby="inquiry-help-title"><div><p className="portal-eyebrow">TELEFONICKÁ DOMLUVA</p><h2 id="inquiry-help-title">Zavolejte do servisu</h2><p>Poradíme s dalším postupem a domluvíme návštěvu.</p><dl className="inquiry-help-hours"><div><dt>Pondělí–pátek</dt><dd>7:00–20:00</dd></div><div><dt>Sobota–neděle</dt><dd>9:00–18:30</dd></div></dl></div><div className="inquiry-help-actions"><a className="gateway-button outline" href="tel:+420737781046">Zavolat +420 737 781 046</a><a href="/kontakt?oblast=autoservis">Adresa a navigace do servisu →</a></div></aside>
+  {!embedded && <aside className="inquiry-help inquiry-help-refined" aria-labelledby="inquiry-help-title"><div><p className="portal-eyebrow">TELEFONICKÁ DOMLUVA</p><h2 id="inquiry-help-title">Zavolejte do servisu</h2><p>Poradíme s dalším postupem a domluvíme návštěvu.</p><dl className="inquiry-help-hours"><div><dt>Pondělí–pátek</dt><dd>7:00–20:00</dd></div><div><dt>Sobota–neděle</dt><dd>9:00–18:30</dd></div></dl></div><div className="inquiry-help-actions"><a className="gateway-button outline" href="tel:+420737781046">Zavolat +420 737 781 046</a><a href="/kontakt?oblast=autoservis">Adresa a navigace do servisu →</a></div></aside>}
  </section>;
 }

@@ -131,7 +131,7 @@ export default function Portal({ page }) {
  return <CookiePreferencesProvider><div className={`portal area-${area} page-${current} ${current === "home" ? "portal-home" : ""} ${intro ? "portal-intro" : ""}`}>
    <a className="skip-link" href="#content">Přejít na obsah</a>
    <header className="portal-header">
-     <a className="portal-brand" href="/" aria-label="PGEX — úvodní rozcestník"><span className="portal-wordmark"><img src="/pgex-wordmark.svg" alt="PGEX" width="230" height="44"/></span></a>
+     <a className="portal-brand" href="/" aria-label="PGEX — úvodní stránka"><span className="portal-wordmark"><img src="/pgex-wordmark.svg" alt="PGEX" width="230" height="44"/></span></a>
      {area !== "shared" && <span className="area-label">{area === "auto" ? "AUTOSERVIS" : "AUTOMOBILOVÝ VÝVOJ"}</span>}
      <nav aria-label="Hlavní navigace">{navigation.map(([label, href]) => <a key={href} href={href} aria-current={(activeTechnologyHref ? href === activeTechnologyHref : pathname === href) || (current === "contact" && href === `/kontakt?oblast=${context}`) || (current === "newsArticle" && href === "/novinky") ? "page" : undefined}>{label}</a>)}</nav>
    </header>
@@ -160,7 +160,7 @@ export default function Portal({ page }) {
      {current === "contact" && <Contact area={area}/>}
      {current === "booking" && <ServiceInquiry/>}
    </main>
-   <footer className="portal-footer">{area === "auto" && <a href="/autoservis/dokumenty">Obchodní podmínky a reklamace</a>}<a href="/ochrana-osobnich-udaju.html">Ochrana osobních údajů</a><a href="/cookies.html">Cookies</a><CookieSettingsButton/><span>© {new Date().getFullYear()} PGEX · Program Envus Xenos</span>{current !== "home" && <a href="/">Zpět na rozcestník ↗</a>}</footer>
+   <footer className="portal-footer">{area === "auto" && <a href="/autoservis/dokumenty">Obchodní podmínky a reklamace</a>}<a href="/ochrana-osobnich-udaju.html">Ochrana osobních údajů</a><a href="/cookies.html">Cookies</a><CookieSettingsButton/><span>© {new Date().getFullYear()} PGEX · Program Envus Xenos</span>{current !== "home" && <a href="/">Úvodní stránka PGEX</a>}</footer>
  </div></CookiePreferencesProvider>;
 }
 

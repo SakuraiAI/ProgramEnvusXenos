@@ -1,17 +1,216 @@
 <!doctype html>
 <html lang="cs">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta
-      name="description"
-      content="PGEX – vyberte si svou cestu. Autoservis, nebo vývoj a technologie. Dvě samostatné části pod jednou značkou."
-    />
-    <title>PGEX | Autoservis a vývoj technologií</title>
-  </head>
-  <body data-page="home">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#09090a">
+  <link rel="canonical" href="https://programenvusxenos.com/">
+  <title>PGEX | Autoservis a tuning v Horoměřicích</title>
+  <meta name="description" content="Autoservis PGEX v Horoměřicích u Prahy. Diagnostika, údržba, opravy a tuning. Prohlédněte si ceník práce a domluvte si servis.">
+  <link rel="icon" href="/favicon.svg">
+  <link rel="preload" href="/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/workshop/pgex-engine.webp" as="image">
+  <link rel="stylesheet" href="/src/home/style.css">
+  <link rel="stylesheet" href="/src/home/panel.css">
+  <link rel="stylesheet" href="/src/home/garage.css">
+  <link rel="stylesheet" href="/src/home/development.css">
+  <link rel="stylesheet" href="/src/home/live.css">
+  <script type="module" src="/src/home/app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#sluzby">Přejít na služby</a>
+  <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M2 7h20M2 12h20M2 17h20"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4.25"/><path d="M4 21a8 7.5 0 0 1 16 0"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 19h20"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5Z M14 3v5h5m-10 5h6m-6 4h4"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="card" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 5V3m8 2V3M3 10h18m-14 5h5"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18m-13 5 2.5 2.5L16 13"/></symbol>
+    <symbol id="exhibit" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><circle cx="8" cy="9.5" r="1.5"/><path d="m3.5 18 5-4 3 2 5-5 5 5"/></symbol>
+  </defs></svg>
+  <header id="masthead">
+    <div class="topline">
+      <button class="nav-btn burger" data-open="menu" aria-label="Menu" aria-haspopup="dialog"><svg><use href="#menu"/></svg></button>
+      <a class="mark" href="#uvod" aria-label="PGEX, úvodní stránka"><img src="/pgex-wordmark.svg" alt="PGEX" width="230" height="44"></a>
+      <nav class="main-links" aria-label="Hlavní navigace">
+        <a href="#sluzby">Autoservis</a><button data-open="tuning">Tuning</button><button data-open="prices">Ceník</button><a href="#vyvoj">Vývoj</a><a href="#kontakt">Kontakt</a>
+      </nav>
+      <button class="nav-btn garage-link" data-open="garage" aria-label="Moje garáž – ukázka" aria-haspopup="dialog"><svg><use href="#person"/></svg><span>Moje garáž</span></button>
+    </div>
+  </header>
+  <main>
+    <section class="hero" id="uvod" aria-labelledby="headline">
+      <img class="craft" src="/workshop/pgex-engine.webp" width="1859" height="846" alt="Mechanik PGEX s momentovým klíčem při práci na motoru" fetchpriority="high">
+      <div class="story">
+        <a class="place" href="#kontakt"><svg><use href="#pin"/></svg>Horoměřice, Praha-západ</a>
+        <h1 id="headline">Autoservis<br>a tuning<span>.</span></h1>
+        <p>Preciznost v každém detailu.</p>
+        <div class="ctas">
+          <a class="button solid" href="/poptavka" data-inquiry><svg><use href="#calendar"/></svg>Objednat servis</a>
+          <button class="button glass" data-open="prices">Ceník služeb</button>
+        </div>
+      </div>
+      <button class="gallery-link" data-gallery="0" aria-label="Otevřít galerii" aria-haspopup="dialog"><svg><use href="#exhibit"/></svg><span>Galerie</span></button>
+    </section>
+    <section class="services section" id="sluzby" aria-label="Naše služby">
+      <div class="trio">
+        <button class="service-card" data-open="maintenance">
+          <img src="/workshop/pgex-precision.webp" alt="" width="1858" height="846">
+          <span class="card-title">Servis a opravy</span>
+          <span class="round"><svg><use href="#plus"/></svg></span>
+        </button>
+        <button class="service-card" data-open="diagnostics">
+          <img src="/workshop/pgex-scan.webp" alt="" width="1536" height="1024">
+          <span class="card-title">Diagnostika</span>
+          <span class="round"><svg><use href="#plus"/></svg></span>
+        </button>
+        <button class="service-card" data-open="tuning">
+          <img src="/workshop/tuning-suspension.webp" alt="" width="1536" height="1024">
+          <span class="card-title">Tuning</span>
+          <span class="round"><svg><use href="#plus"/></svg></span>
+        </button>
+      </div>
+      <div class="explore">
+        <div>
+          <p class="kicker">Ceník PGEX</p>
+          <h2>Kolik zaplatíte za práci?</h2>
+          <p>Vyberte práce pro svůj vůz. Hned uvidíte orientační cenu bez dílů a materiálu.</p>
+          <button class="button solid" data-open="prices">Spočítat cenu</button>
+        </div>
+        <div class="common">
+          <details>
+            <summary>Diagnostika<svg><use href="#plus"/></svg></summary>
+            <p>Svítí kontrolka motoru? Načteme chybové kódy a ověříme, kde závada vznikla. Samotné načtení začíná na 350 Kč.</p>
+            <button class="text-btn" data-open="scan">Ceny diagnostiky</button>
+          </details>
+          <details>
+            <summary>Pravidelný servis<svg><use href="#plus"/></svg></summary>
+            <p>Výměna motorového oleje a filtru začíná na 560 Kč za práci. Pro přesnější nabídku nám do poptávky napište také motorizaci a nájezd.</p>
+            <button class="text-btn" data-open="regular">Ceny údržby</button>
+          </details>
+          <details>
+            <summary>Úpravy na míru<svg><use href="#plus"/></svg></summary>
+            <p>Na denní jízdu i víkend na okruhu. Podle toho, kde jezdíte, vybereme vhodné úpravy podvozku, motoru nebo brzd.</p>
+            <button class="text-btn" data-open="parts">Ceny tuningu</button>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section id="vyvoj" class="research" aria-labelledby="rd-title">
+      <span class="rd-target" id="revenant"></span><span class="rd-target" id="pgex-core"></span>
+      <div class="rd-heading">
+        <h2 class="kicker" id="rd-title">Vývoj PGEX</h2>
+        <nav class="rd-nav" aria-label="Projekty vývoje">
+          <a href="#vyvoj" aria-current="location">Technika vozu</a>
+          <a href="#revenant">Revenant</a>
+          <a href="#pgex-core">PGEX Core</a>
+        </nav>
+      </div>
+      <div id="rd-stage"></div>
+    </section>
+    <section class="portal" id="garaz">
+      <div class="section">
+        <div>
+          <p class="kicker">Ukázka zákaznického portálu</p>
+          <h2>Moje garáž.</h2>
+          <p>Připravujeme společný účet pro web i mobil. Na fiktivní zakázce si můžete vyzkoušet schválení ceny opravy i prohlížení servisní historie.</p>
+          <button data-open="garage" class="button solid">Vyzkoušet ukázku</button>
+        </div>
+        <button class="preview" aria-label="Otevřít ukázkovou garáž" data-open="garage">
+          <img src="/workshop/interior.webp" alt="" loading="lazy" width="1536" height="1024">
+          <span class="kicker">Ukázka servisní historie</span>
+          <strong>Porsche 911 Carrera GTS</strong>
+          <span class="record-line">Výměna oleje a filtru <span>28 400 km</span></span>
+          <span class="record-line">Kontrola brzd <span>21 100 km</span></span>
+        </button>
+      </div>
+    </section>
+    <section class="contact section" id="kontakt">
+      <p class="kicker">Kontakt</p>
+      <h2>Navštivte nás v Horoměřicích.</h2>
+      <div class="columns">
+        <div><h3>Autoservis PGEX</h3><p>Suchdolská 710<br>252 62 Horoměřice</p>
+          <a class="text-btn" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&amp;query=Suchdolsk%C3%A1+710%2C+Horom%C4%9B%C5%99ice">Otevřít v Google Mapách</a></div>
+        <div><h3>Otevírací doba</h3><p>Pondělí až pátek &nbsp; 7.00–20.00<br>Sobota a neděle &nbsp; 9.00–18.30</p><p class="note">Návštěvu si domluvte předem.</p></div>
+        <div><h3>Domluvit servis</h3><p><a href="tel:+420737781046">+420 737 781 046</a><br><a href="mailto:programenvus@gmail.com">programenvus@gmail.com</a></p><a class="text-btn" href="/poptavka" data-inquiry>Připravit poptávku</a></div>
+      </div>
+      <div class="directions" id="mapa">
+        <div class="map-area">
+          <div class="map-cover" id="map-cover">
+            <div class="map-emblem"><svg><use href="#pin"/></svg></div>
+            <h3>Google Mapy</h3>
+            <p>Načtením povolíte spojení s Googlem, který získá vaši IP adresu. Volbu si zapamatujeme na 180 dní. Souhlas můžete kdykoli odvolat.</p>
+            <button type="button" class="button solid" id="map-on">Načíst Google Mapy</button>
+          </div>
+          <div id="map-target" hidden></div>
+        </div>
+        <div class="map-actions">
+          <div><strong>PGEX Horoměřice</strong><span>Suchdolská 710, 252 62 Horoměřice</span></div>
+          <button type="button" class="under" id="map-off" hidden>Skrýt mapu</button>
+          <a class="button glass" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/dir/?api=1&amp;destination=Suchdolsk%C3%A1%20710%2C%20Horom%C4%9B%C5%99ice%2C%20%C4%8Cesko">Navigovat do servisu</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="section">
+    <a class="mark" href="#uvod" aria-label="PGEX, zpět nahoru"><img src="/pgex-wordmark.svg" alt="PGEX" width="230" height="44"></a>
+    <nav aria-label="Další odkazy"><button data-open="about">O nás</button><a href="/autoservis">Autoservis</a><a href="/tuning">Tuning</a><a href="#vyvoj">Vývoj</a><a href="/technologie">Technologie</a><a href="/projekty">Projekty</a><a href="/novinky">Novinky</a><button data-gallery="0">Galerie</button><a href="https://www.instagram.com/programenvusxenos_/" target="_blank" rel="noopener noreferrer">Instagram</a></nav>
+    <small>© 2026 Program Envus Xenos</small>
+    <nav class="legal" aria-label="Dokumenty a soukromí"><a href="/autoservis/dokumenty">Obchodní podmínky a reklamace</a><a href="/ochrana-osobnich-udaju.html">Ochrana osobních údajů</a><a href="/cookies.html">Cookies</a><button data-open="privacy">Nastavení cookies</button></nav>
+  </footer>
+  <dialog id="inquiry" aria-labelledby="inquiryTitle">
+    <div class="frame">
+      <header class="panel-top">
+        <img src="/pgex-wordmark.svg" width="85" height="17" alt="PGEX">
+        <button id="leaveInquiry" class="round" type="button" aria-label="Zavřít poptávku"><svg><use href="#close"/></svg></button>
+      </header>
+      <div id="inquiryBody" tabindex="-1">
+        <p class="eyebrow">Autoservis PGEX</p>
+        <h2 id="inquiryTitle">Servisní poptávka</h2>
+        <p>Po odeslání se vám ozveme a domluvíme podrobnosti. Termín platí až po potvrzení servisem.</p>
+        <div id="inquiryForm"></div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="gallery" aria-label="Galerie PGEX">
+    <div class="gallery-frame">
+      <header><img src="/pgex-wordmark.svg" width="114" height="22" alt="PGEX"><button class="round" id="exitGallery" aria-label="Zavřít galerii" autofocus><svg><use href="#close"/></svg></button></header>
+      <div class="stage"><img id="still" alt=""></div>
+      <div class="gallery-controls">
+        <div aria-live="polite" aria-atomic="true"><p class="eyebrow" id="frameNumber"></p><h2 id="caption"></h2></div>
+        <button class="round" id="prev" aria-label="Předchozí snímek"><svg><use href="#chevron"/></svg></button>
+        <button class="round" id="next" aria-label="Další snímek"><svg><use href="#chevron"/></svg></button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="drawer" aria-labelledby="panelTitle">
+    <div class="frame">
+      <header class="panel-top">
+        <button id="backBtn" class="back" hidden>Zpět</button>
+        <img src="/pgex-wordmark.svg" width="85" height="17" alt="PGEX">
+        <button id="dismiss" class="round" aria-label="Zavřít"><svg><use href="#close"/></svg></button>
+      </header>
+      <div id="body" tabindex="-1"></div>
+      <div id="dock" hidden></div>
+    </div>
+  </dialog>
+  <template id="navigation">
+    <h2 id="panelTitle" class="sr">Menu</h2>
+    <nav class="menu-items" aria-label="Hlavní navigace">
+      <a href="#sluzby">Autoservis</a><button data-open="tuning">Tuning</button>
+      <button data-open="prices">Ceník služeb</button><a href="#vyvoj">Vývoj</a>
+      <button data-open="garage">Moje garáž · Ukázka</button><button data-gallery="0" aria-haspopup="dialog">Galerie</button><button data-open="about">O nás</button><a href="/autoservis/dokumenty">Dokumenty</a><a href="/technologie">Technologie</a><a href="#kontakt">Kontakt</a>
+    </nav>
+    <a class="button solid" href="/poptavka" data-inquiry>Objednat servis</a>
+    <div class="mini-contact"><a href="tel:+420737781046">+420 737 781 046</a><a href="mailto:programenvus@gmail.com">programenvus@gmail.com</a></div>
+  </template>
+</body>
 </html>

@@ -1,6 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
+import { readFileSync } from "node:fs";
+
+// Keep Vite dev and preview in sync with the public portal rewrites.
+const portalPaths = new Set(JSON.parse(readFileSync(resolve(__dirname, "vercel.json"), "utf8"))
+  .rewrites.filter(route => route.destination === "/portal.html").map(route => route.source));
 
 const technologyDetailEntries = {
   "/vyvoj": "/development.html",
@@ -18,8 +23,10 @@ function technologyHtmlEntry() {
   const rewrite = (request, response, next) => {
     const requestUrl = request.url || "/";
     const pathname = requestUrl.split("?", 1)[0];
+    const route = pathname.replace(/\/$/, "");
+    const portalEntry = portalPaths.has(route) || /^\/novinky\/[^/]+$/.test(route) ? "/portal.html" : null;
     const detailEntry = technologyDetailEntries[pathname.replace(/\/$/, "")];
-    const entry = detailEntry || (/^\/(?:technologie|technology|portfolio)\/?$/.test(pathname) ? "/portfolio.html" : null);
+    const entry = portalEntry || detailEntry || (/^\/(?:technologie|technology|portfolio)\/?$/.test(pathname) ? "/portfolio.html" : null);
     if (["GET", "HEAD"].includes(request.method) && entry) {
       request.url = `${entry}${requestUrl.slice(pathname.length)}`;
     }
@@ -39,6 +46,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),
+        portal: resolve(__dirname, "portal.html"),
         systems: resolve(__dirname, "systems.html"),
         portfolio: resolve(__dirname, "portfolio.html"),
         development: resolve(__dirname, "development.html"),
