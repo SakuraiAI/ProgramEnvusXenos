@@ -1,0 +1,220 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createGarageHandler } from "./shared/garage.js";
+
+const email = "owner@example.test";
+const other = "driver@example.test";
+const secondAddress = { "x-vercel-forwarded-for": "203.0.113.8" };
+const start = (address = email, mode = "register") => ({ action: "start", mode, email: address });
+const verify = (requestId, code) => ({ action: "verify", requestId, code });
+const logout = { action: "logout" };
+
+function fixture() {
+ let time = Date.UTC(2026, 11, 12, 12, 0, 0);
+ const messages = [];
+ const rows = new Map();
+ // Each function instance gets a detached snapshot. Only the matching ETag wins.
+ const store = {
+  async read(key) { return structuredClone(rows.get(key) ?? null); },
+  async write(key, value, etag) {
+   const current = rows.get(key)?.etag ?? null;
+   if (current !== etag) return false;
+   rows.set(key, { value: structuredClone(value), etag: String(Number(current) + 1) });
+   return true;
+  }
+ };
+ const config = {
+  store,
+  secret: "test-only-placeholder-not-a-credential".repeat(2),
+  now: () => time,
+  async sendCode(to, code) { messages.push({ to, code }); }
+ };
+ async function call(body = undefined, headers = {}, overrides = {}) {
+  const request = {
+   method: body === undefined ? "GET" : "POST", body,
+   headers: {
+    origin: "https://programenvusxenos.com", host: "programenvusxenos.com",
+    "content-type": "application/json", "x-vercel-forwarded-for": "203.0.113.7",
+    ...headers
+   }
+  };
+  const response = {
+   headers: {},
+   setHeader(key, value) { this.headers[key.toLowerCase()] = String(value); },
+   status(status) { this.code = status; return this; },
+   json(data) { this.data = data; return this; }
+  };
+  // No dependence on process memory surviving a serverless cold start.
+  await createGarageHandler({ ...config, ...overrides })(request, response);
+  assert.match(response.headers["cache-control"], /no-store/i);
+  assert.equal(response.data.ok, response.code === 200);
+  if (!response.data.ok) assert.ok(response.data.error);
+  return response;
+ }
+ async function challenge(to = email, mode) {
+  const { code, data, headers } = await call(start(to, mode));
+  assert.equal(code, 200);
+  assert.equal(data.expiresIn, 600);
+  assert.equal(data.retryAfter, 60);
+  assert.ok(data.requestId);
+  assert.equal(data.code, undefined);
+  assert.equal(data.user, undefined);
+  assert.equal(headers["set-cookie"], undefined);
+  const sent = messages.at(-1);
+  assert.equal(sent.to, to.trim().toLowerCase());
+  assert.match(sent.code, /^\d{6}$/);
+  return verify(data.requestId, sent.code);
+ }
+ const accounts = () => [...rows].filter(([key]) => key.startsWith("accounts/")).map(([, row]) => row.value);
+ return { call, challenge, messages, accounts, advance(seconds) { time += seconds * 1000; } };
+}
+
+function session(result, expected = email) {
+ assert.equal(result.code, 200);
+ assert.deepEqual(result.data.user, { email: expected });
+ const header = result.headers["set-cookie"];
+ assert.match(header, /^__Host-pgex-garage=.+;/);
+ assert.doesNotMatch(header, /Domain=/i);
+ for (const attr of ["HttpOnly", "Secure", "SameSite=(?:Strict|Lax)", "Path=/", "Max-Age=604800"]) {
+  assert.match(header, new RegExp(`(?:^|;\\s*)${attr}(?:;|$)`, "i"));
+ }
+ return { cookie: header.split(";")[0] };
+}
+
+test("registration requires mailbox confirmation, then the session survives a cold start", async () => {
+ const { call, challenge, accounts, advance } = fixture();
+ assert.equal((await call()).data.user, null);
+ const confirmation = await challenge(" Owner@Example.Test ");
+ assert.equal((await call()).data.user, null);
+ assert.equal(accounts().length, 0, "a pending challenge is not an account");
+ const first = session(await call(confirmation));
+ const [account] = accounts();
+ assert.ok(account.id);
+ assert.equal(account.email, email);
+ assert.ok(!JSON.stringify(account).includes(first.cookie.split("=")[1]));
+ assert.deepEqual((await call(undefined, first)).data.user, { email });
+ assert.equal((await call()).data.user, null);
+ assert.equal((await call(confirmation)).data.ok, false);
+ const exited = await call(logout, first);
+ assert.equal(exited.code, 200);
+ assert.match(exited.headers["set-cookie"], /Max-Age=0(?:;|$)/i);
+ assert.equal((await call(undefined, first)).data.user, null);
+ advance(61);
+ const next = session(await call(await challenge(email, "login")));
+ assert.notEqual(first.cookie, next.cookie);
+ assert.deepEqual(accounts().map(row => row.id), [account.id], "login reuses the verified account");
+ advance(7 * 86400 + 1);
+ assert.equal((await call(undefined, next)).data.user, null);
+});
+
+test("customer sessions and logout are independent", async () => {
+ const { call, challenge } = fixture();
+ const owner = session(await call(await challenge()));
+ const driver = session(await call(await challenge(other, "login")), other);
+ assert.notEqual(owner.cookie, driver.cookie);
+ assert.equal((await call(undefined, owner)).data.user.email, email);
+ assert.equal((await call(undefined, driver)).data.user.email, other);
+ await call(logout, driver);
+ assert.equal((await call(undefined, driver)).data.user, null);
+ assert.equal((await call(undefined, owner)).data.user.email, email);
+});
+
+test("concurrent confirmations can create only one session", async () => {
+ const { call, challenge } = fixture();
+ const input = await challenge();
+ const results = await Promise.all([call(input), call(input)]);
+ assert.equal(results.filter(r => r.data.ok).length, 1);
+ assert.equal(results.filter(r => r.headers["set-cookie"]).length, 1);
+});
+
+test("the resend cooldown applies across tabs and a newer request replaces the old one", async () => {
+ const { call, challenge, advance, messages } = fixture();
+ const old = await challenge();
+ advance(59);
+ const early = await call(start(email, "login"), secondAddress);
+ assert.equal(early.code, 429);
+ assert.ok(early.data.retryAfter > 0);
+ assert.equal(messages.length, 1);
+ advance(2);
+ const fresh = await challenge();
+ assert.notEqual(fresh.requestId, old.requestId);
+ assert.equal((await call(old)).data.ok, false);
+ session(await call(fresh));
+});
+
+test("a code expires after ten minutes", async () => {
+ const { call, challenge, advance } = fixture();
+ const input = await challenge();
+ advance(601);
+ const expired = await call(input);
+ assert.equal(expired.data.ok, false);
+ assert.equal(expired.headers["set-cookie"], undefined);
+});
+
+test("five failed attempts exhaust a challenge and a fresh code can be used later", async () => {
+ const { call, challenge, advance } = fixture();
+ const input = await challenge();
+ const wrong = { ...input, code: input.code === "000000" ? "000001" : "000000" };
+ for (let i = 0; i < 5; i++) assert.equal((await call(wrong)).data.ok, false);
+ assert.equal((await call(input)).data.ok, false);
+ advance(601);
+ session(await call(await challenge()));
+});
+
+test("hourly mailbox limit covers both modes and several IP addresses", async () => {
+ const { call, challenge, messages, advance } = fixture();
+ for (let i = 0; i < 5; i++) { await challenge(); advance(61); }
+ assert.equal((await call(start(email, "login"), secondAddress)).code, 429);
+ assert.equal(messages.length, 5);
+ advance(3601);
+ await challenge();
+});
+
+test("hourly IP limit does not block another network", async () => {
+ const { call, challenge, messages, advance } = fixture();
+ for (let i = 0; i < 15; i++) { await challenge(`car${i}@example.test`); advance(61); }
+ assert.equal((await call(start())).code, 429);
+ assert.equal(messages.length, 15);
+ assert.equal((await call(start(other), secondAddress)).code, 200);
+});
+
+test("invalid form data and foreign origins do not dispatch mail", async () => {
+ const { call, messages } = fixture();
+ assert.equal((await call(start(), { origin: "https://other.invalid" })).code, 403);
+ assert.equal((await call(start(), { "content-type": "text/plain" })).code, 415);
+ for (const body of [start("invalid"), start([email]), start(email, "unknown"), {}, "{invalid"]) {
+  assert.equal((await call(body)).code, 400);
+ }
+ assert.equal(messages.length, 0);
+});
+
+test("a mail service outage does not open a session or disclose internal errors", async () => {
+ const { call, challenge, advance } = fixture();
+ const failure = await call(start(), {}, {
+  async sendCode() { throw new Error("internal provider details"); }
+ });
+ assert.ok(failure.code >= 500);
+ assert.doesNotMatch(JSON.stringify(failure.data), /internal provider details/);
+ assert.equal(failure.data.requestId, undefined);
+ assert.equal(failure.headers["set-cookie"], undefined);
+ assert.equal((await call()).data.user, null);
+ advance(61);
+ session(await call(await challenge()));
+});
+
+test("two simultaneous requests for one address dispatch just one code", async () => {
+ const { call, messages } = fixture();
+ const results = await Promise.all([call(start()), call(start(), secondAddress)]);
+ assert.equal(results.filter(r => r.data.ok).length, 1);
+ assert.equal(messages.length, 1);
+});
+
+test("an unavailable private store blocks mail and session creation", async () => {
+ const { call, messages } = fixture();
+ const unavailable = async () => { throw new Error("storage details"); };
+ const failure = await call(start(), {}, { store: { read: unavailable, write: unavailable } });
+ assert.ok(failure.code >= 500);
+ assert.doesNotMatch(JSON.stringify(failure.data), /storage details/);
+ assert.equal(failure.headers["set-cookie"], undefined);
+ assert.equal(messages.length, 0);
+});
