@@ -1,0 +1,27 @@
+.garage-auth .welcome-copy{min-width:0;padding:clamp(30px,3.8vw,56px);overflow-wrap:anywhere}
+.garage-auth .switch{margin:8px 0 16px}
+.garage-auth .switch button{min-height:46px;padding:11px 6px}
+.garage-auth form{margin:20px 0 0}
+.garage-auth label{display:block;font-size:.94rem;margin-bottom:8px}
+.garage-auth input{font-size:max(16px,1rem)}
+.garage-auth #garageCode{font-size:1.4rem;letter-spacing:.35em;padding-left:.9em;text-align:center;font-variant-numeric:tabular-nums}
+.garage-auth .solid{width:100%;margin-top:16px;min-height:49px;padding:12px 14px;font-size:1rem}
+.garage-auth .auth-privacy{display:inline-block;color:var(--sub);font-size:.84rem;text-decoration:underline;text-underline-offset:3px;padding:12px 0}
+.garage-auth .auth-privacy:hover{color:var(--gold)}
+.garage-auth strong{color:var(--ink);font-weight:550}
+.garage-auth time{white-space:nowrap}
+.garage-auth .auth-links,.garage-auth .auth-demo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px}
+.garage-auth .auth-step .under{margin-top:6px;min-height:44px;font-variant-numeric:tabular-nums}
+.garage-auth .auth-identity{color:var(--sub);font-size:.95rem}
+.garage-auth .auth-identity strong{display:block;font-size:1.08rem}
+.garage-auth .auth-error:empty{display:none}
+.garage-auth .auth-error{color:#ffb7a5;font-size:.94rem}
+.garage-auth .auth-demo{margin-top:14px;padding-top:12px;border-top:1px solid var(--rule);color:var(--sub);font-size:.82rem}
+.garage-auth .auth-demo button{min-height:42px}
+@media(max-width:850px){
+ .garage-auth .welcome-photo{height:clamp(90px,18svh,165px)}
+}
+@media(max-width:560px){
+ .garage-auth .welcome-copy{padding:22px 18px}
+ .garage-auth .auth-demo{align-items:flex-start;flex-direction:column;padding-top:6px}
+}

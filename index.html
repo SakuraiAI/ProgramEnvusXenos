@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/src/home/style.css">
   <link rel="stylesheet" href="/src/home/panel.css">
   <link rel="stylesheet" href="/src/home/garage.css">
+  <link rel="stylesheet" href="/src/home/account.css">
   <link rel="stylesheet" href="/src/home/development.css">
   <link rel="stylesheet" href="/src/home/live.css">
   <script type="module" src="/src/home/app.mjs"></script>
@@ -43,7 +44,7 @@
       <nav class="main-links" aria-label="Hlavní navigace">
         <a href="#sluzby">Autoservis</a><button data-open="tuning">Tuning</button><button data-open="prices">Ceník</button><a href="#vyvoj">Vývoj</a><a href="#kontakt">Kontakt</a>
       </nav>
-      <button class="nav-btn garage-link" data-open="garage" aria-label="Moje garáž – ukázka" aria-haspopup="dialog"><svg><use href="#person"/></svg><span>Moje garáž</span></button>
+      <button class="nav-btn garage-link" data-open="garage" aria-label="Moje garáž" aria-haspopup="dialog"><svg><use href="#person"/></svg><span>Moje garáž</span></button>
     </div>
   </header>
   <main>
@@ -119,12 +120,12 @@
     <section class="portal" id="garaz">
       <div class="section">
         <div>
-          <p class="kicker">Ukázka zákaznického portálu</p>
+          <p class="kicker">Zákaznický účet PGEX</p>
           <h2>Moje garáž.</h2>
-          <p>Připravujeme společný účet pro web i mobil. Na fiktivní zakázce si můžete vyzkoušet schválení ceny opravy i prohlížení servisní historie.</p>
-          <button data-open="garage" class="button solid">Vyzkoušet ukázku</button>
+          <p>Založte si účet pomocí e-mailu. Propojení s vašimi vozy a servisní historií připravujeme. Už teď si ho můžete prohlédnout v ukázce.</p>
+          <button data-open="garage" class="button solid">Registrace a přihlášení</button>
         </div>
-        <button class="preview" aria-label="Otevřít ukázkovou garáž" data-open="garage">
+        <button class="preview" aria-label="Otevřít ukázkovou garáž" data-open="demo">
           <img src="/workshop/interior.webp" alt="" loading="lazy" width="1536" height="1024">
           <span class="kicker">Ukázka servisní historie</span>
           <strong>Porsche 911 Carrera GTS</strong>
@@ -207,7 +208,7 @@
     <nav class="menu-items" aria-label="Hlavní navigace">
       <a href="#sluzby">Autoservis</a><button data-open="tuning">Tuning</button>
       <button data-open="prices">Ceník služeb</button><a href="#vyvoj">Vývoj</a>
-      <button data-open="garage">Moje garáž · Ukázka</button><button data-gallery="0" aria-haspopup="dialog">Galerie</button><button data-open="about">O nás</button><a href="/autoservis/dokumenty">Dokumenty</a><a href="/technologie">Technologie</a><a href="#kontakt">Kontakt</a>
+      <button data-open="garage">Moje garáž</button><button data-gallery="0" aria-haspopup="dialog">Galerie</button><button data-open="about">O nás</button><a href="/autoservis/dokumenty">Dokumenty</a><a href="/technologie">Technologie</a><a href="#kontakt">Kontakt</a>
     </nav>
     <a class="button solid" href="/poptavka" data-inquiry>Objednat servis</a>
     <div class="mini-contact"><a href="tel:+420737781046">+420 737 781 046</a><a href="mailto:programenvus@gmail.com">programenvus@gmail.com</a></div>

@@ -1,3 +1,4 @@
+import {showAccount} from './account.mjs'
 import {openInquiry} from './inquiry.jsx'
 import {setupMap} from './map.mjs'
 import {setupDevelopment} from './development.mjs'
@@ -109,7 +110,8 @@ import {findItems,quote,itemPrice} from './prices.mjs'
    case 'menu':body.innerHTML=$('#navigation').innerHTML;break
    case 'catalog':showCatalog();break
    case 'book':showBooking();break
-   case 'garage':showGarage();break
+   case 'garage':showAccount({body,openDemo:()=>openPanel('demo'),openInquiry:()=>openInquiry()});break
+   case 'demo':showGarage();break
    case 'development':renderDevelopment();break
    case 'success':showSuccess();break
    case 'review':review();break
@@ -280,7 +282,7 @@ import {findItems,quote,itemPrice} from './prices.mjs'
   ${temporary?'<p class="notice">Úložiště není dostupné. Záznam zmizí po obnovení stránky.</p>':''}
   ${newEntry.jobs.length?selection(newEntry.jobs):''}`
   bottom('<button class="button solid" id="savedGarage">Otevřít garáž</button><a href="#kontakt" class="button glass">Kontakt</a>')
-  $('#savedGarage').onclick=()=>{garageTab='requests';openPanel('garage',true)}
+  $('#savedGarage').onclick=()=>{garageTab='requests';openPanel('demo',true)}
  }
 
  const showPrivacy=setupMap({body,title,bottom,dialog})
@@ -312,7 +314,7 @@ import {findItems,quote,itemPrice} from './prices.mjs'
   openGarage(tab,minutes){
    if(tab==='overview'&&!demoEstimate.approved)saveDecision(minutes,false)
    garageCar=exampleCar;garageTab=tab;device='web'
-   openPanel('garage')
+   openPanel('demo')
   }
  })
  function access(){
@@ -325,11 +327,13 @@ import {findItems,quote,itemPrice} from './prices.mjs'
      <p class="copy">Jan Novák má v servisu dvě auta. Přihlaste se do jeho ukázkového účtu a vyzkoušejte si schválení opravy.</p>
      <button id="enterDemo" class="button solid">${icon('person')}Přihlásit se jako Jan Novák</button>
      <p class="fine">Fiktivní účet bez hesla. Ukázka je oddělená od skutečného servisu.</p>
-     <details><summary>Jak by fungoval můj účet?${icon('plus')}</summary>
-      <ol><li>Po první návštěvě dostanete od servisu pozvánku a nastavíte si přístup.</li><li>Servis ověří, které vozy vám patří, a přiřadí je k účtu.</li><li>Stejným účtem se přihlásíte na webu i v aplikaci. Do obou se promítnou změny zakázky z PGEX Core.</li></ol>
+     <details><summary>Jak si založím vlastní účet?${icon('plus')}</summary>
+      <p class="copy">Zadejte svůj e-mail a potvrďte ho kódem ze zprávy. Ukázková vozidla ani zakázky se do vašeho účtu nepřenesou.</p>
+      <button type="button" class="under" id="ownAccount">Registrace a přihlášení</button>
      </details>
     </div>
    </div>`
+   $('#ownAccount').onclick=()=>stack.at(-1)?.page==='garage'?previous():openPanel('garage',true)
    $('#enterDemo').onclick=()=>{activeDemo=true;refreshGarage()}
  }
  function refreshGarage(focus){
@@ -462,7 +466,7 @@ import {findItems,quote,itemPrice} from './prices.mjs'
   if(e.key!==quoteKey)return
   demoEstimate=readDecision(e.newValue)
   if(dialog.open&&page==='development'&&$('#rd-send'))renderDevelopment()
-  if(dialog.open&&page==='garage'&&activeDemo&&garageCar===exampleCar&&garageTab==='overview')refreshGarage()
+  if(dialog.open&&page==='demo'&&activeDemo&&garageCar===exampleCar&&garageTab==='overview')refreshGarage()
  })
  function openGarageLink(){
   if(location.hash==='#moje-garaz'&&!dialog.open)openPanel('garage')

@@ -14,13 +14,14 @@ npm run dev
 ```bash
 npm run test:technology
 npm run test:inquiry
+npm run test:garage
 node --test test-cookie-preferences.mjs
 npm run build
 ```
 
 ## Struktura webu
 
-- `/`: rozcestník Autoservis / Technologie.
+- `/` obsahuje hlavní stránku PGEX a vstup do Mojí garáže.
 - `/autoservis`, `/tuning`: služby a samostatné ceníky; `/autoservis/dokumenty` obsahuje dokumenty ke stažení.
 - `/poptavka`: servisní poptávka přes `/api/inquiry`; přijetí zprávy není rezervací termínu.
 - `/technologie`: přehled zaměření PGEX a technického přístupu.
@@ -65,3 +66,12 @@ Dokumentace: [Resend idempotency keys](https://resend.com/docs/dashboard/emails/
 
 
 Formulář přijímá pouze textové údaje (JSON nejvýše 16 000 B). Fotky lze poslat samostatně e-mailem. Starší otevřený formulář s přílohami dostane vysvětlení, aby nedošlo k jejich tichému zahození.
+
+## Moje garáž
+
+Na `/#moje-garaz` otevřete zákaznický účet. Registrace a přihlášení ověřují e-mail stejným postupem, aby web před ověřením neprozrazoval existenci účtu. Po prvním ověření vznikne účet. Další ověření vrací stejný účet. Data jsou oddělená od lokální ukázky. Propojení s PGEX Core zatím není aktivní.
+
+- V projektu webu na Vercelu připojte pro Production samostatný **Private** Vercel Blob. Funkce `api/garage.js` podporuje připojení pomocí `BLOB_STORE_ID` a OIDC nebo `BLOB_READ_WRITE_TOKEN`. Používá stejnou službu Resend a adresu odesílatele jako poptávky. Po změně prostředí je třeba nové nasazení.
+- První otevření vytvoří ve stejném soukromém úložišti náhodný serverový klíč. Uchovejte ho společně s účty, bez něj nelze dohledat účet podle e-mailu. Produkční data jsou pod `moje-garaz/v1/live/`. Náhledy mají oddělený prostor a neodesílají kódy. Nikdy nezveřejňujte obsah úložiště ani nepoužívejte proměnné s prefixem `VITE_` pro přihlašovací údaje.
+- Kód platí 10 minut a má pět pokusů. Další lze vyžádat za minutu, nejvýš pětkrát za hodinu na adresu a patnáctkrát za hodinu na IP nebo síť IPv6 /64. Limit se týká i neúspěšných pokusů. Nový kód ruší předchozí. Přihlášení platí nejvýše sedm dní, na účtu je nejvýše osm souběžných relací. Odhlášení zneplatní konkrétní relaci na serveru.
+- `npm run test:garage` testuje server s dočasným úložištěm a zachytává zprávy lokálně. Vite samotný serverové funkce nespouští. Před spuštěním pro zákazníky ověřte v produkci doručení zprávy na vlastní adresu, přihlášení po obnovení stránky a odhlášení.
