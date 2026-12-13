@@ -59,6 +59,10 @@ export default function Portal({ page }) {
    };
    const pageTitle = `${current === "development" ? "Vývoj automobilových systémů" : current === "tech" ? "Automobilové technologie" : current === "technologyArea" ? technologyArea?.label || "Oblast vývoje nebyla nalezena" : current === "newsArticle" ? newsArticle?.title || "Článek nebyl nalezen" : titles[current]} | PGEX`;
    document.title = pageTitle;
+   if (current === "documents") {
+     setHeadElement("meta", 'meta[name="description"]', { name: "description", content: "Obchodní podmínky autoservisu PGEX v Horoměřicích, postup reklamace a protokol ke stažení v PDF i DOCX." });
+     setHeadElement("link", 'link[rel="canonical"]', { rel: "canonical", href: "https://programenvusxenos.com/autoservis/dokumenty" });
+   }
    if (current === "newsArticle") setHeadElement("meta", 'meta[name="description"]', { name: "description", content: newsArticle?.excerpt || "Přehled novinek a článků PGEX." });
    if (["tech", "development"].includes(current)) {
      const description = current === "development" ? "Plánovaný automobilový výzkum PGEX: motor, převodovka, výkon, podvozek, konstrukce, vlastní komponenty a elektronika. Sedm oblastí vývoje, jejich otázky a další kroky." : "Automobilové technologie PGEX: souhra pohonu, podvozku a elektroniky, vlastní komponenty a cesta od výzkumného zadání k ověřování návrhů a samostatným projektům.";
@@ -110,7 +114,7 @@ export default function Portal({ page }) {
        }
      }
      const target = current === "tech" && ["postavy", "pgex-ai"].includes(hash) ? "sakura" : hash;
-     const anchors = current === "sakura" ? ["asistentky", "mira"] : current === "tech" ? ["sakura", "technology-system", "technology-foundations", "technology-direction"] : current === "development" ? [...developmentAnchors, "vyzkum", "software"] : current === "projects" ? ["revenant", "servisni-aplikace"] : [];
+     const anchors = current === "documents" ? ["reklamace", "obchodni-podminky", "protokol"] : current === "sakura" ? ["asistentky", "mira"] : current === "tech" ? ["sakura", "technology-system", "technology-foundations", "technology-direction"] : current === "development" ? [...developmentAnchors, "vyzkum", "software"] : current === "projects" ? ["revenant", "servisni-aplikace"] : [];
      if (anchors.includes(target)) document.getElementById(target)?.scrollIntoView();
    };
    followSection();

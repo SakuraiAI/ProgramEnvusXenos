@@ -1,7 +1,8 @@
 import "./workshop.css";
+import "./documents.css";
 import WorkshopPrices from "./WorkshopPrices";
 import priceGroups from "./workshop-prices.json";
-import { GoogleMapEmbed } from "./CookiePreferences";
+import { GoogleMapEmbed, CookieSettingsButton } from "./CookiePreferences";
 
 const hourlyWork = priceGroups.flatMap(group => group.items).find(item => item.unit === "hour");
 const formatRate = new Intl.NumberFormat("cs-CZ");
@@ -33,13 +34,55 @@ export function WorkshopLocation() {
    <GoogleMapEmbed query={query}/>
  </section>;
 }
+function DownloadLinks({ file, label }) {
+ return <div className="file-actions">
+   {["pdf", "docx"].map(ext => <a key={ext} download href={`/dokumenty/${file}.${ext}`} aria-label={`Stáhnout ${label} jako ${ext.toUpperCase()}`}>
+     {ext.toUpperCase()}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+   </a>)}
+ </div>;
+}
+
 export function WorkshopDocuments() {
- return <section id="reklamace" className="portal-document workshop-documents" aria-labelledby="documents-title">
-   <header><p className="portal-eyebrow">PGEX AUTOSERVIS</p><h1 id="documents-title">Dokumenty ke stažení</h1><p>Obchodní podmínky a formulář pro přijetí reklamace na jednom místě. Dokumenty si můžete stáhnout ve formátu Word (DOCX).</p></header>
-   <div id="obchodni-podminky" className="workshop-document"><h2>Obchodní podmínky autoservisu</h2><p>Kompletní dokument včetně pravidel zakázek, cen, reklamací a bonusové péče o vozidlo.</p><p className="workshop-document-note">Aktualizovaný pracovní návrh s údaji provozovatele. Zbývá doplnit datum účinnosti a dokončit právní kontrolu. Informace o <a href="/ochrana-osobnich-udaju.html">zpracování osobních údajů</a> najdete samostatně na webu.</p><a className="gateway-button outline" href="/dokumenty/obchodni-podminky-autoservis.docx" download>Stáhnout obchodní podmínky — návrh <span>DOCX ↓</span></a></div>
-   <div className="workshop-document"><h2>Protokol o přijetí reklamace</h2><p>Formulář pro zaznamenání reklamované vady, údajů o vozidle a požadovaného způsobu vyřízení.</p><a className="gateway-button outline" href="/dokumenty/protokol-prijeti-reklamace.docx" download>Stáhnout reklamační protokol <span>DOCX ↓</span></a></div>
+ return <section className="portal-document workshop-documents" aria-labelledby="documents-title">
+   <header>
+     <p className="portal-eyebrow">Autoservis PGEX</p>
+     <h1 id="documents-title">Dokumenty ke stažení</h1>
+     <a className="claims-link" href="#reklamace">Jak podat reklamaci <span aria-hidden="true">↓</span></a>
+   </header>
+   <div className="file-list">
+     <div id="obchodni-podminky" className="file-row">
+       <div><h2>Obchodní podmínky autoservisu</h2><p>Pro nové zakázky od 13. 12. 2026</p></div>
+       <DownloadLinks file="obchodni-podminky-autoservis" label="obchodní podmínky"/>
+     </div>
+     <div id="protokol" className="file-row">
+       <div><h2>Protokol o přijetí reklamace</h2><p>PDF pro tisk nebo upravitelný dokument ve Wordu.</p></div>
+       <DownloadLinks file="protokol-prijeti-reklamace" label="reklamační protokol"/>
+     </div>
+   </div>
+   <details className="service-rules">
+     <summary>Jak funguje parkovné a péče o vůz zdarma?</summary>
+     <p><strong>Parkovné.</strong> Pouze při výslovném sjednání před uzavřením zakázky. Prvních 48 hodin od prokazatelného oznámení, že je vůz připraven k převzetí, je zdarma. Poté účtujeme 150 Kč za každých dalších započatých 24 hodin. Dobu, kdy převzetí znemožní servis, neúčtujeme.</p>
+     <p><strong>Péče o vůz.</strong> U dokončené a uhrazené zakázky od 5 000 Kč včetně nabízíme základní vnější mytí v automyčce a vysátí přístupných míst interiéru zdarma. Vůz umyjeme jen s vaším souhlasem a pokud to jeho stav dovolí.</p>
+   </details>
+   <section id="reklamace" className="claims" aria-labelledby="claims-title">
+     <h2 id="claims-title">Jak podat reklamaci</h2>
+     <ol>
+       <li><h3>Popište závadu</h3><p>Napište nám, jak se závada projevuje, jaké řešení požadujete a jak vás můžeme kontaktovat. Číslo zakázky, doklad nebo fotky nám pomohou. Náš formulář je dobrovolný.</p></li>
+       <li><h3>Ozvěte se servisu</h3><p>Reklamaci můžete poslat na <a href="mailto:programenvus@gmail.com?subject=Reklamace%20opravy">programenvus@gmail.com</a> nebo ji uplatnit osobně v provozovně Suchdolská 710, 252 62 Horoměřice. Pokud bude třeba vůz prohlédnout, domluvíme se na předání. Pro domluvu volejte <a href="tel:+420737781046">+420 737 781 046</a>.</p></li>
+       <li><h3>Dostanete písemné potvrzení</h3><p>Potvrdíme vám datum přijetí, obsah reklamace, požadované řešení a kontakt pro vyrozumění. Po vyřízení dostanete potvrzení o datu a způsobu vyřízení, včetně případné opravy a její délky. Zamítnutí písemně zdůvodníme.</p></li>
+     </ol>
+     <h3>Do kdy se vám ozveme?</h3>
+     <p>U spotřebitelů reklamaci včetně odstranění vady vyřídíme a o výsledku vás informujeme <strong>do 30 dnů od uplatnění</strong>, pokud se s vámi v konkrétním případě nedohodneme na delší lhůtě. Po marném uplynutí lhůty můžete od smlouvy odstoupit nebo požadovat přiměřenou slevu.</p>
+     <h3>Co když se nedohodneme?</h3>
+     <p>Pokud se spor nepodaří vyřešit přímo s námi, můžete jako spotřebitel podat návrh na <a href="https://coi.gov.cz/informace-o-adr/">mimosoudní řešení sporu u České obchodní inspekce</a>. Obrátit se můžete také na soud.</p>
+   </section>
+   <nav className="document-privacy" aria-label="Soukromí zákazníků">
+     <a href="/ochrana-osobnich-udaju.html">Ochrana osobních údajů</a>
+     <CookieSettingsButton/>
+   </nav>
  </section>;
 }
+
 export default function Workshop() {
  return <div className="workshop-page">
    <section className="workshop-hero" aria-labelledby="workshop-title">

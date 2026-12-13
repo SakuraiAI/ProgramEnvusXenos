@@ -18,3 +18,20 @@ footer .legal{font-size:.875rem;color:var(--sub)}
 #inquiryBody [role=alert],#inquiryBody .inquiry-success{padding:18px;margin:18px 0;border-radius:16px;background:#d3b57d10;color:var(--accent);overflow-wrap:anywhere}
 @media(max-width:840px){footer nav{justify-content:flex-start}}
 @media(max-width:520px){#inquiryBody .inquiry-grid{grid-template-columns:1fr}}
+
+.map-consent{position:fixed;z-index:4;bottom:max(18px,env(safe-area-inset-bottom));inset-inline:0;margin:auto;display:flex;max-height:70dvh;overflow:auto;align-items:center;gap:24px;width:min(1040px,94%);padding:20px 56px 20px 24px;background:#131313;border:1px solid #edd49a42;border-radius:20px;box-shadow:0 12px 50px #0008}
+.map-consent strong{font-weight:550;font-size:1rem}
+.map-consent p{color:var(--sub);font-size:.86rem;line-height:1.5;margin-top:4px}
+.map-consent p button{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.map-consent-options{display:flex;gap:10px;flex-shrink:0}
+.map-consent-options button{padding:10px 16px;min-height:44px;text-align:center;border-radius:32px;border:1px solid #e8c4817a;font-size:.87rem;font-weight:520;line-height:1.2}
+.map-consent-options button:hover{background:#27241f;border-color:var(--gold)}
+#map-later{position:absolute;right:6px;top:6px;color:var(--sub);display:grid;place-items:center;width:44px;height:44px}
+#map-later:hover{color:white}
+#drawer[data-view=privacy] #dock .button{flex:1;white-space:normal;line-height:1.25}
+@media(max-width:840px){
+  .map-consent{display:block;padding:17px 18px;bottom:max(10px,env(safe-area-inset-bottom))}
+  .map-consent p{max-width:62ch;padding-right:8px;font-size:.82rem}
+  .map-consent-options{margin-top:14px;gap:8px}
+  .map-consent-options button{flex:1;padding:8px;font-size:.82rem}
+}
