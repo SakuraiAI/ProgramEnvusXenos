@@ -1,3 +1,4 @@
+import { enqueueInquiry } from "./workshop.js";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { MAX_REQUEST_BYTES, validEmail } from "../shared/inquiry.js";
@@ -69,6 +70,9 @@ export default async function handler(req, res) {
    return throttled(3, "Předchozí odeslání se ještě zpracovává. Za chvíli můžete zkusit znovu.");
   }
   if (!result.ok || !response?.id) { console.error("Inquiry delivery rejected", result.status); return fail(502, "Poptávku se nepodařilo odeslat. Zkuste to znovu nebo nám zavolejte."); }
+  // Retain email delivery as a fallback if the private queue is unavailable.
+  try { await enqueueInquiry(response.id, fields); }
+  catch { console.error("Workshop queue unavailable. Reconcile from workshop email."); }
   // The workshop copy is the primary delivery. A failed receipt must never
   // report the whole inquiry as failed and encourage a duplicate submission.
   let confirmation = "not_requested";
