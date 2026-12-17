@@ -240,3 +240,27 @@ test("tracking is scoped to the verified session and never to a supplied contact
  await call(logout,one);
  assert.equal((await call(request,one,config)).code,401);
 });
+
+test('history follows only a verified account and accepts no client-selected owner',async()=>{
+ const {call,challenge}=fixture()
+ const a=session(await call(await challenge(email)))
+ const b=session(await call(await challenge(other)),other)
+ const req={action:'history',account:email,cursor:null}
+ const owners=new Set()
+ const cfg={history:async (owner,cursor)=>{
+  assert.match(owner,/^[a-f0-9]{64}$/)
+  assert.equal(cursor,null)
+  owners.add(owner)
+  return {items:[],next:null}
+ }}
+ assert.equal((await call(req,{},cfg)).code,401)
+ assert.equal((await call(req,b,cfg)).code,401)
+ assert.equal((await call({...req,owner:'x'},a,cfg)).code,400)
+ assert.equal((await call({...req,cursor:'invalid'},a,cfg)).code,400)
+ assert.equal(owners.size,0)
+ assert.deepEqual((await call(req,a,cfg)).data,{ok:true,items:[],next:null})
+ assert.equal((await call({...req,account:other},b,cfg)).code,200)
+ assert.equal(owners.size,2)
+ await call(logout,a)
+ assert.equal((await call(req,a,cfg)).code,401)
+})
