@@ -1,3 +1,4 @@
+import { verifiedGarage } from './garage.js';
 import { enqueueInquiry } from "./workshop.js";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
@@ -28,6 +29,12 @@ export default async function handler(req, res) {
  // Older cached forms may still include photos. Never silently discard them.
  if (data.photos !== undefined && (!Array.isArray(data.photos) || data.photos.length > 0)) return fail(400, "Fotky prosím pošlete samostatným e-mailem. Z formuláře je odeberte nebo obnovte stránku.");
  if (data.website) return fail(400, "Poptávku nelze odeslat.");
+ let owner=null;
+ if(Object.hasOwn(data,'account')){
+  try { owner=await verifiedGarage(req,data.account); }
+  catch { return fail(503,'Účet nelze ověřit. Poptávka nebyla odeslána.'); }
+  if(!owner)return fail(401,'Přihlášení vypršelo. Přihlaste se znovu před odesláním.');
+ }
  const fields = {};
  for (const [key, max, required] of [["name",100,true],["phone",40,true],["email",254,false],["vehicle",120,true],["service",100,false],["date",10,false],["description",1500,true]]) {
   const value = data[key] ?? "";
@@ -50,7 +57,9 @@ export default async function handler(req, res) {
  // Resend atomically accepts one payload per key, across all function instances.
  // Replays of that payload succeed without another email; changed payloads get 409.
  // This limits delivered emails, not incoming HTTP traffic (which needs a WAF rule).
- const key = createHmac("sha256", apiKey).update(`inquiry-slot-v1:${address}:${window}`).digest("hex");
+ const slot = `inquiry-slot-v1:${address}:${window}`;
+ // Identical requests by a guest and an authenticated driver must not share a receipt.
+ const key = createHmac("sha256", apiKey).update(owner ? slot + ":" + owner : slot).digest("hex");
  const retryAfter = () => Math.max(1, Math.ceil(((window + 1) * SEND_WINDOW_MS - Date.now()) / 1000));
  const throttled = (seconds, error) => {
   res.setHeader("Retry-After", String(seconds));
@@ -71,7 +80,8 @@ export default async function handler(req, res) {
   }
   if (!result.ok || !response?.id) { console.error("Inquiry delivery rejected", result.status); return fail(502, "Poptávku se nepodařilo odeslat. Zkuste to znovu nebo nám zavolejte."); }
   // Retain email delivery as a fallback if the private queue is unavailable.
-  try { await enqueueInquiry(response.id, fields); }
+  let tracking;
+  try { tracking=await enqueueInquiry(response.id, fields,undefined,owner); }
   catch { console.error("Workshop queue unavailable. Reconcile from workshop email."); }
   // The workshop copy is the primary delivery. A failed receipt must never
   // report the whole inquiry as failed and encourage a duplicate submission.
@@ -93,6 +103,6 @@ export default async function handler(req, res) {
     else console.error("Inquiry receipt rejected", receipt.status);
    } catch { console.error("Inquiry receipt unavailable"); }
   }
-  return res.status(200).json({ ok: true, confirmation, retryAfter: retryAfter() });
+  return res.status(200).json({ ok: true, confirmation, retryAfter: retryAfter(), ...(tracking?{tracking}:{}) });
  } catch { console.error("Inquiry delivery unavailable"); return fail(502, "Odeslání se nepodařilo potvrdit. Zkuste to znovu nebo nám zavolejte."); }
 }

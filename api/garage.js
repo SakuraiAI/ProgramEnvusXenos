@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto'
 import {get,put,BlobPreconditionFailedError} from '@vercel/blob'
-import {createGarageHandler} from '../shared/garage.js'
+import {customerUpdates} from './workshop.js'
+import {activeGarage,createGarageHandler} from '../shared/garage.js'
 
 const pathFor=key=>'moje-garaz/v1/'+(process.env.VERCEL_ENV==='production'?'live':'preview')+'/'+key+'.json'
 const store={
@@ -39,6 +40,12 @@ async function getSecret(){
  return saved?.value.value
 }
 
+export async function verifiedGarage(req,email){
+ if(process.env.VERCEL_ENV!=='production'||typeof email!=='string')return null
+ const account=await activeGarage(req,store)
+ return account&&account.email===email?account.owner:null
+}
+
 async function setup(key){
  const secret=await getSecret()
  async function sendCode(email,code){
@@ -49,13 +56,13 @@ async function setup(key){
     from:'PGEX Autoservis <poptavky@programenvusxenos.com>',to:[email],
     subject:'Ověřovací kód pro Moji garáž | PGEX',
     text:['Moje garáž  /  PGEX','','Váš ověřovací kód je '+code+'.','',
-     'Zadejte ho na webu programenvusxenos.com do 10 minut. Kód nikomu nesdělujte, ani pracovníkům servisu.',
+     'Zadejte ho v aplikaci Moje garáž nebo na webu programenvusxenos.com do 10 minut. Kód nikomu nesdělujte, ani pracovníkům servisu.',
      'Pokud jste o kód nežádali, zprávu ignorujte. Bez ověření účet nevznikne.'].join('\n')
    })
   })
   if(!response.ok||!(await response.json()).id)throw new Error('Mail not accepted')
  }
- return createGarageHandler({secret,store,sendCode})
+ return createGarageHandler({store,secret,sendCode,follow:customerUpdates})
 }
 
 let ready

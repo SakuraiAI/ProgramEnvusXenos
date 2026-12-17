@@ -13,20 +13,73 @@ const store={get,put,list,del}
 const timeout=()=>AbortSignal.timeout(6000)
 
 // Stable for a replay of the same accepted workshop email. No address or phone in filenames.
-export async function enqueueInquiry(receipt,fields,storage=store) {
+export async function enqueueInquiry(receipt,fields,storage=store,owner=null) {
  if(process.env.VERCEL_ENV!=='production')return
  if(!ready()||typeof receipt!=='string'||!receipt)throw Error('Storage unavailable')
  const hash=createHash('sha256').update('pgex-inquiry-v1:'+receipt).digest('hex')
  const id=[hash.slice(0,8),hash.slice(8,12),'4'+hash.slice(13,16),'a'+hash.slice(17,20),hash.slice(20,32)].join('-')
  const item={version:1,id,receivedAt:new Date().toISOString(),fields}
+ if(owner){
+  if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Invalid account')
+  const link={id,owner,revision:0,stage:'sent',appointment:null}
+  try{await saveStatus(storage,link,null)}catch(error){
+   const prior=await readStatus(storage,id)
+   if(prior?.value.owner!==owner)throw error
+  }
+  item.linked=true
+ }
  try {
   await storage.put(file(id),JSON.stringify(item),{
    access:'private',contentType:'application/json',allowOverwrite:false,addRandomSuffix:false,abortSignal:timeout()
   })
  } catch(error) {
   const prior=await storage.get(file(id),{access:'private',useCache:false,abortSignal:timeout()})
-  if(prior?.statusCode!==200 || JSON.stringify((await new Response(prior.stream).json()).fields)!==JSON.stringify(fields))throw error
+  if(prior?.statusCode!==200)throw error
+  const previous=await new Response(prior.stream).json()
+  if(previous.linked!==item.linked||JSON.stringify(previous.fields)!==JSON.stringify(fields))throw error
  }
+ if(owner)return id
+}
+
+// Status survives removal of the delivery envelope. Store no phone, email or job details here.
+const statusPath=id=>'service-status/v1/live/'+id+'.json'
+const stages=['accepted','working','parts','ready','handed','cancelled']
+async function readStatus(storage,id){
+ if(!uuid.test(id))throw Error('Invalid id')
+ const res=await storage.get(statusPath(id),{access:'private',useCache:false,abortSignal:timeout()})
+ if(!res)return null
+ if(res.statusCode!==200||!res.blob?.etag)throw Error('Read failed')
+ const value=await new Response(res.stream).json()
+ if(value.id!==id)throw Error('Invalid id')
+ return {value,etag:res.blob.etag}
+}
+async function saveStatus(storage,value,etag){
+ await storage.put(statusPath(value.id),JSON.stringify(value),{
+  access:'private',contentType:'application/json',addRandomSuffix:false,abortSignal:timeout(),
+  ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
+ })
+}
+export async function customerUpdates(owner,ids,storage=store){
+ if(!ready()||!/^[a-f0-9]{64}$/.test(owner))throw Error('Not available')
+ const rows=await Promise.all(ids.map(async id=>{
+  const data=(await readStatus(storage,id))?.value
+  if(!data||data.owner!==owner)return null
+  return {id,revision:data.revision,stage:data.stage,appointment:data.appointment}
+ }))
+ return rows.filter(Boolean)
+}
+async function publish(storage,event){
+ if(!event||typeof event.id!=='string'||!uuid.test(event.id)||!Number.isSafeInteger(event.revision)||event.revision<1||
+    !stages.includes(event.stage)||Object.keys(event).some(k=>!['id','revision','stage','appointment'].includes(k)))return 400
+ const {id,revision,stage,appointment}=event
+ if(appointment!==null&&(!Number.isSafeInteger(appointment)||appointment<1577836800000||appointment>4102444800000||appointment%60000))return 400
+ const record=await readStatus(storage,id)
+ if(!record)return 404
+ const old=record.value
+ if(old.revision>revision)return 409
+ if(old.revision===revision)return old.stage===stage&&old.appointment===appointment?200:409
+ await saveStatus(storage,{...old,revision,stage,appointment},record.etag)
+ return 200
 }
 
 // Only authenticated outgoing calls from the workshop. No garage cookies, no dynamic paths.
@@ -46,6 +99,10 @@ export function workshop(storage,key) {
   if(!ready())return fail(503)
   const ok=value=>res.status(200).json({ok:true,nonce:data.nonce,...value})
   try {
+   if(data.action==='publish'){
+    const result=await publish(storage,data.event)
+    return result===200?ok({revision:data.event.revision}):fail(result)
+   }
    if(data.action==='ack'){
     if(!Array.isArray(data.ids)||!data.ids.length||data.ids.length>20||
         !data.ids.every(id=>typeof id==='string' && uuid.test(id)))return fail(400)
@@ -54,7 +111,7 @@ export function workshop(storage,key) {
    }
    if(!['check','pull'].includes(data.action))return fail(400)
    const result=await storage.list({prefix,limit:data.action==='check'?1:20,abortSignal:timeout()})
-   if(data.action==='check')return ok({version:1})
+   if(data.action==='check')return ok({version:1,garage:true})
    const items=await Promise.all(result.blobs.map(async blob=>{
     const id=blob.pathname.slice(prefix.length,-5)
     if(!uuid.test(id)||file(id)!==blob.pathname||blob.size>24000)throw Error('Invalid item')
@@ -65,7 +122,9 @@ export function workshop(storage,key) {
     if(value.id!==id)throw Error('Mismatched item')
     return value
    }))
-   return ok({items:items.filter(Boolean),more:Boolean(result.hasMore)})
+   const deliverable=items.filter(entry=>entry&&(!entry.linked||data.acceptLinks===true))
+   const linkedIds=deliverable.filter(entry=>entry.linked).map(entry=>entry.id)
+   return ok({items:deliverable.map(({linked,...row})=>row),linkedIds,more:Boolean(result.hasMore)})
   }catch{return fail(503)}
  }
 }
