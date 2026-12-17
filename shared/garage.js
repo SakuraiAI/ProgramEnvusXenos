@@ -66,7 +66,7 @@ export async function activeGarage(req,store,now=Date.now){
  return {owner:session.path.slice('accounts/'.length),email:account.email}
 }
 
-export function createGarageHandler({store,secret,sendCode,now=Date.now,follow}) {
+export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history}) {
  if(!secret || secret.length<32)throw new Error('Missing garage secret')
  const mac = (...args) => createHmac('sha256',secret).update(JSON.stringify(args)).digest('hex')
  return async function handler(req,res) {
@@ -105,6 +105,14 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow})
     if(Buffer.byteLength(JSON.stringify(data))>2048)return fail(413,'Příliš dlouhý požadavek.')
    }catch{return fail(400,'Neplatný požadavek.')}
 
+   if(data.action==='history'&&history){
+    const who=await activeGarage(req,store,now)
+    if(!who||who.email!==data.account)return fail(401,'Přihlaste se znovu ke svému účtu.')
+    if(Object.keys(data).some(k=>!['action','account','cursor'].includes(k))||
+       (data.cursor!=null&&(typeof data.cursor!=='string'||!/^([a-f0-9]{8})-([a-f0-9]{4})-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(data.cursor))))
+     return fail(400,'Neplatný požadavek na historii.')
+    return ok(await history(who.owner,data.cursor??null))
+   }
    if(data.action==='follow'&&follow){
     const who=await activeGarage(req,store,now)
     if(!who||who.email!==data.account)return fail(401,'Přihlaste se znovu ke svému účtu.')
