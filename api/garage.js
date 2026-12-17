@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto'
 import {get,put,BlobPreconditionFailedError} from '@vercel/blob'
-import {customerUpdates} from './workshop.js'
+import {customerUpdates,customerHistory} from './workshop.js'
 import {activeGarage,createGarageHandler} from '../shared/garage.js'
 
 const pathFor=key=>'moje-garaz/v1/'+(process.env.VERCEL_ENV==='production'?'live':'preview')+'/'+key+'.json'
@@ -62,7 +62,7 @@ async function setup(key){
   })
   if(!response.ok||!(await response.json()).id)throw new Error('Mail not accepted')
  }
- return createGarageHandler({store,secret,sendCode,follow:customerUpdates})
+ return createGarageHandler({store,secret,sendCode,follow:customerUpdates,history:customerHistory})
 }
 
 let ready
