@@ -218,3 +218,25 @@ test("an unavailable private store blocks mail and session creation", async () =
  assert.equal(failure.headers["set-cookie"], undefined);
  assert.equal(messages.length, 0);
 });
+
+test("tracking is scoped to the verified session and never to a supplied contact email", async () => {
+ const {call,challenge}=fixture();
+ const one=session(await call(await challenge(email)));
+ const two=session(await call(await challenge(other)),other);
+ const id="00000000-0000-4000-aaaa-000000000001";
+ const request={action:"follow",account:email,ids:[id,id]};
+ let owner;
+ const config={follow:async (who,ids)=>{
+  assert.match(who,/^[a-f0-9]{64}$/);
+  assert.deepEqual(ids,[id]);
+  owner??=who;
+  return who===owner ? [{id,revision:1,stage:"accepted",appointment:null}] : [];
+ }};
+ assert.equal((await call(request,{},config)).code,401);
+ assert.equal((await call(request,two,config)).code,401);
+ assert.equal((await call(request,one,config)).data.updates.length,1);
+ assert.deepEqual((await call({...request,account:other},two,config)).data.updates,[]);
+ assert.equal((await call({...request,ids:["invalid"]},one,config)).code,400);
+ await call(logout,one);
+ assert.equal((await call(request,one,config)).code,401);
+});
