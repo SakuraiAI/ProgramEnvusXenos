@@ -62,13 +62,20 @@ export async function activeGarage(req,store,now=Date.now){
  const session=readSession(req)
  if(!session)return null
  const account=(await store.read(session.path))?.value
- if(!account?.sessions.some(s=>s.expires>now() && equal(s.digest,session.digest)))return null
- return {owner:session.path.slice('accounts/'.length),email:account.email}
+ if(!account?.sessions?.some(s=>s.expires>now() && equal(s.digest,session.digest)))return null
+ return {owner:account.owner??session.path.slice('accounts/'.length),email:account.email,profileId:account.id,legacy:!account.owner}
 }
 
-export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history}) {
+export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory}) {
  if(!secret || secret.length<32)throw new Error('Missing garage secret')
  const mac = (...args) => createHmac('sha256',secret).update(JSON.stringify(args)).digest('hex')
+ // A conditional delete must never remove a subsequently re-created account.
+ // A pending marker has no email, login sessions or usable credentials.
+ async function finishRemoval(path,snapshot){
+  if(!snapshot?.value.retiring)return
+  await eraseHistory(snapshot.value.retiring)
+  await store.remove(path,snapshot.etag)
+ }
  return async function handler(req,res) {
   res.setHeader('Cache-Control','private, no-store')
   res.setHeader('X-Content-Type-Options','nosniff')
@@ -87,7 +94,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
      res.setHeader('Set-Cookie',sessionCookie(''))
      return ok({user:null})
     }
-    return ok({user:{email:account.email}})
+    return ok({user:{email:account.email},profileId:account.profileId,legacy:account.legacy})
    }
    if(req.method!=='POST'){
     res.setHeader('Allow','GET, POST')
@@ -105,6 +112,47 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     if(Buffer.byteLength(JSON.stringify(data))>2048)return fail(413,'Příliš dlouhý požadavek.')
    }catch{return fail(400,'Neplatný požadavek.')}
 
+   if(data.action==='deleteStart'||data.action==='deleteConfirm'){
+    if(!eraseHistory||!store.remove)return fail(503,unavailable)
+    if(!session)return fail(401,'Přihlaste se znovu.')
+    const ts=now(), confirm=data.action==='deleteConfirm'
+    const allowed=confirm?['action','account','requestId','code']:['action','account']
+    if(Object.keys(data).some(k=>!allowed.includes(k)))return fail(400,invalid)
+    const {requestId,code}=data
+    if(confirm&&(typeof requestId!=='string'||!/^[a-zA-Z0-9_-]{43}$/.test(requestId)||
+      typeof code!=='string'||!/^\d{6}$/.test(code)))return fail(400,invalid)
+    const challenge=confirm?requestId:randomToken()
+    const digits=confirm?code:String(randomInt(1000000)).padStart(6,'0')
+    const proof=mac('delete-only',session.digest,challenge,digits)
+    const result=await update(store,session.path,account=>{
+     if(!account||typeof data.account!=='string'||data.account!==account.email||
+        !account.sessions?.some(s=>s.expires>now()&&equal(s.digest,session.digest)))return {result:'unauthorized'}
+     const pending=account.removal
+     if(!confirm){
+      const times=recent(pending?.times,ts)
+      if(times.length>=5)return {result:retry(times[0]+hour,ts)}
+      if(times.at(-1)>ts-cooldown*1000)return {result:retry(times.at(-1)+cooldown*1000,ts)}
+      const removal={times:[...times,ts],digest:proof,session:session.digest,ticket:hash(challenge),tries:0,expires:ts+lifetime*1000}
+      return {next:{...account,removal},result:'sent'}
+     }
+     if(!pending||pending.tries>=5||pending.expires<=now()||pending.session!==session.digest||
+       !equal(pending.ticket,hash(challenge)))return {result:'invalid'}
+     if(!equal(pending.digest,proof)){
+      return {next:{...account,removal:{...pending,tries:pending.tries+1}},result:'invalid'}
+     }
+     return {next:{retiring:account.owner??session.path.slice('accounts/'.length)},result:'delete'}
+    })
+    if(result==='unauthorized')return fail(401,'Přihlaste se znovu.')
+    if(result==='invalid')return fail(400,invalid)
+    if(typeof result==='number')return throttled(result)
+    if(!confirm){
+     await sendCode(data.account,digits,'delete')
+     return ok({requestId:challenge,expiresIn:lifetime,retryAfter:cooldown})
+    }
+    await finishRemoval(session.path,await store.read(session.path))
+    res.setHeader('Set-Cookie',sessionCookie(''))
+    return ok({deleted:true,user:null})
+   }
    if(data.action==='history'&&history){
     const who=await activeGarage(req,store,now)
     if(!who||who.email!==data.account)return fail(401,'Přihlaste se znovu ke svému účtu.')
@@ -123,7 +171,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
    }
    if(data.action==='logout'){
     if(session)await update(store,session.path,account=>{
-     if(!account)return {}
+     if(!account?.sessions)return {}
      const sessions=account.sessions.filter(s=>s.expires>now()&&!equal(s.digest,session.digest))
      return sessions.length===account.sessions.length?{}:{next:{...account,sessions}}
     })
@@ -143,6 +191,10 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
      return {value:{times:[...times,ts],until:ts+hour}}
     })
     if(ipWait)return throttled(ipWait)
+    const path='accounts/'+key
+    const current=await store.read(path)
+    if(current?.value.retiring)await finishRemoval(path,current)
+    const generation=current?.value.id??null
     const nonce=randomToken()
     // The browser already knows this address. Keep it out of pending storage
     // and bind it and the challenge nonce together before looking anything up.
@@ -155,7 +207,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
      const times=recent(state?.times,ts)
      if(times.length>=5)return {result:retry(times[0]+hour,ts)}
      if(times.at(-1)>ts-cooldown*1000)return {result:retry(times.at(-1)+cooldown*1000,ts)}
-     return {value:{times:[...times,ts],until:ts+hour,ticket,digest,tries:0,expires:ts+lifetime*1000}}
+     return {value:{times:[...times,ts],until:ts+hour,ticket,digest,tries:0,expires:ts+lifetime*1000,generation}}
     })
     if(wait)return throttled(wait)
     try{await sendCode(email,code)}catch{
@@ -178,19 +230,22 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     if(!state?.ticket||!equal(state.ticket,hash(nonce))||state.expires<=now()||state.tries>=5)return {}
     const correct=equal(state.digest,mac('otp',requestId,code))
     const value=correct||state.tries>=4?{times:state.times,until:state.until}:{...state,tries:state.tries+1}
-    return {value,result:correct}
+    return {value,result:correct?{generation:state.generation}:null}
    })
    if(!verified)return fail(400,invalid)
    const token=key+'.'+randomToken()
    const ts=now()
-   await update(store,'accounts/'+key,existing=>{
-    const account=existing||{id:randomUUID(),email,createdAt:ts,sessions:[]}
+   const profile=await update(store,'accounts/'+key,existing=>{
+    if(existing?.retiring||verified.generation!==(existing?.id??null))return {}
+    // Existing accounts keep their links. A new registration always gets a fresh owner.
+    const account=existing||{id:randomUUID(),owner:randomBytes(32).toString('hex'),email,createdAt:ts,sessions:[]}
     const sessions=account.sessions.filter(s=>s.expires>ts).slice(-7)
     sessions.push({digest:hash(token),expires:ts+sessionSeconds*1000})
-    return {next:{...account,sessions}}
+    return {next:{...account,sessions},result:{profileId:account.id,legacy:!account.owner}}
    })
+   if(!profile)return fail(400,invalid)
    res.setHeader('Set-Cookie',sessionCookie(token))
-   return ok({user:{email}})
+   return ok({user:{email},...profile})
   }catch{return fail(503,unavailable)}
  }
 }
