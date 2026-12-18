@@ -15,6 +15,10 @@ function fixture() {
  const rows = new Map();
  // Each function instance gets a detached snapshot. Only the matching ETag wins.
  const store = {
+  async remove(key,etag){
+   assert.equal(rows.get(key)?.etag,etag)
+   rows.delete(key)
+  },
   async read(key) { return structuredClone(rows.get(key) ?? null); },
   async write(key, value, etag) {
    const current = rows.get(key)?.etag ?? null;
@@ -27,7 +31,7 @@ function fixture() {
   store,
   secret: "test-only-placeholder-not-a-credential".repeat(2),
   now: () => time,
-  async sendCode(to, code) { messages.push({ to, code }); }
+  async sendCode(to, code,purpose) { messages.push({ to, code, purpose }); }
  };
  async function call(body = undefined, headers = {}, overrides = {}) {
   const request = {
@@ -263,4 +267,84 @@ test('history follows only a verified account and accepts no client-selected own
  assert.equal(owners.size,2)
  await call(logout,a)
  assert.equal((await call(req,a,cfg)).code,401)
+})
+
+test('only the requesting session and a separate fresh code can remove an account',async()=>{
+ const {call,challenge,advance,messages,accounts}=fixture()
+ const a=session(await call(await challenge()))
+ const b=session(await call(await challenge(other)),other)
+ advance(61)
+ const second=session(await call(await challenge()))
+ const old=accounts().find(v=>v.email===email)
+ const retired=[]
+ const cfg={eraseHistory:async owner=>retired.push(owner)}
+ const start={action:'deleteStart',account:email}
+ assert.equal((await call(start,{},cfg)).code,401)
+ assert.equal((await call(start,b,cfg)).code,401)
+ const ticket=await call(start,a,cfg)
+ assert.equal(ticket.code,200)
+ assert.equal(messages.at(-1).purpose,'delete')
+ assert.equal(messages.at(-1).to,email)
+ assert.equal((await call(start,a,cfg)).code,429)
+ const input={action:'deleteConfirm',account:email,requestId:ticket.data.requestId,code:messages.at(-1).code}
+ assert.equal((await call({...input,account:other},a,cfg)).code,401)
+ assert.equal((await call(input,second,cfg)).code,400)
+ assert.equal((await call(input,b,cfg)).code,401)
+ assert.equal((await call({...input,owner:old.owner},a,cfg)).code,400)
+ assert.equal((await call(verify(input.requestId,input.code),a,cfg)).code,400)
+ assert.equal(accounts().length,2)
+ advance(61)
+ const staleLogin=await challenge()
+ const result=await call(input,a,cfg)
+ assert.equal(result.data.deleted,true)
+ assert.match(result.headers['set-cookie'],/Max-Age=0/)
+ assert.deepEqual(retired,[old.owner])
+ assert.equal((await call(input,a,cfg)).code,401)
+ assert.deepEqual(accounts().map(u=>u.email),[other])
+ assert.equal((await call(undefined,second)).data.user,null)
+ assert.equal((await call(undefined,b)).data.user.email,other)
+ assert.equal((await call(staleLogin)).code,400)
+ advance(61)
+ const fresh=await call(await challenge())
+ session(fresh)
+ assert.notEqual(fresh.data.profileId,old.id)
+ assert.notEqual(accounts().find(u=>u.email===email).owner,old.owner)
+})
+
+test('wrong, exhausted and expired removal codes keep the account untouched',async()=>{
+ const {call,challenge,advance,messages}=fixture()
+ const a=session(await call(await challenge()))
+ const cfg={eraseHistory:async()=>assert.fail('never erase')}
+ const begin=async()=>{
+  const res=await call({action:'deleteStart',account:email},a,cfg)
+  return {action:'deleteConfirm',account:email,requestId:res.data.requestId,code:messages.at(-1).code}
+ }
+ const input=await begin()
+ for(let i=0;i<5;i++)assert.equal((await call({...input,code:input.code==='000000'?'999999':'000000'},a,cfg)).code,400)
+ assert.equal((await call(input,a,cfg)).code,400)
+ advance(61)
+ const stale=await begin()
+ advance(601)
+ assert.equal((await call(stale,a,cfg)).code,400)
+ assert.equal((await call(undefined,a)).data.user.email,email)
+})
+
+test('failure during cleanup blocks access until recovery without recycling the identity',async()=>{
+ const {call,challenge,advance,messages,accounts}=fixture()
+ const a=session(await call(await challenge()))
+ const old=accounts()[0]
+ let retry=false
+ const cfg={eraseHistory:async owner=>{assert.equal(owner,old.owner);if(!retry)throw Error('offline')}}
+ const start=await call({action:'deleteStart',account:email},a,cfg)
+ const confirm={action:'deleteConfirm',account:email,requestId:start.data.requestId,code:messages.at(-1).code}
+ assert.equal((await call(confirm,a,cfg)).code,503)
+ assert.deepEqual(accounts(),[{retiring:old.owner}])
+ assert.equal((await call(undefined,a)).data.user,null)
+ retry=true
+ advance(61)
+ const next=await call({action:'start',mode:'login',email}, {},cfg)
+ assert.equal(accounts().length,0)
+ const fresh=await call(verify(next.data.requestId,messages.at(-1).code))
+ session(fresh)
+ assert.notEqual(fresh.data.profileId,old.id)
 })
