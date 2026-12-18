@@ -86,14 +86,18 @@ async function loadIndex(storage,owner){
  const res=await storage.get(historyPath(owner),{access:'private',useCache:false,abortSignal:timeout()})
  if(!res)return {items:[],etag:null}
  if(res.statusCode!==200||!res.blob?.etag)throw Error('History unavailable')
- const {items}=await new Response(res.stream).json()
+ const data=await new Response(res.stream).json()
+ if(data.retired===true)return {items:[],etag:res.blob.etag,retired:true}
+ const {items}=data
  if(!Array.isArray(items)||items.length>100)throw Error('Invalid history')
  return {items:items.map(summary),etag:res.blob.etag}
 }
 async function remember(storage,owner,input){
  const row=summary(input)
  for(let attempt=0;attempt<5;attempt++){
-  const {items,etag}=await loadIndex(storage,owner)
+  const {items,etag,retired}=await loadIndex(storage,owner)
+  // A late workshop acknowledgement must never recreate deleted history.
+  if(retired)return
   const prior=items.find(r=>r.id===row.id)
   if(prior){
    if(prior.vehicle!==row.vehicle||prior.service!==row.service||prior.date!==row.date)throw Error('Conflicting summary')
@@ -102,6 +106,22 @@ async function remember(storage,owner,input){
   const next=[...items,row].sort((a,b)=>b.sentAt-a.sentAt||a.id.localeCompare(b.id)).slice(0,100)
   try {
    await storage.put(historyPath(owner),JSON.stringify({items:next}),{
+    access:'private',contentType:'application/json',addRandomSuffix:false,abortSignal:timeout(),
+    ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
+   })
+   return
+  }catch(error){if(attempt===4)throw error}
+ }
+}
+export async function eraseCustomerHistory(owner,storage=store){
+ if(!ready()||!validOwner(owner))throw Error('Not available')
+ // A write barrier also covers requests accepted just before deletion. Keep
+ // only a non-reusable marker, without any vehicles, dates or request IDs.
+ for(let attempt=0;attempt<5;attempt++){
+  const {etag,retired}=await loadIndex(storage,owner)
+  if(retired)return
+  try{
+   await storage.put(historyPath(owner),JSON.stringify({retired:true}),{
     access:'private',contentType:'application/json',addRandomSuffix:false,abortSignal:timeout(),
     ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
    })
