@@ -1,10 +1,14 @@
 import {randomBytes} from 'node:crypto'
-import {get,put,BlobPreconditionFailedError} from '@vercel/blob'
-import {customerUpdates,customerHistory} from './workshop.js'
+import {get,put,del,BlobPreconditionFailedError} from '@vercel/blob'
+import {customerUpdates,customerHistory,eraseCustomerHistory} from './workshop.js'
 import {activeGarage,createGarageHandler} from '../shared/garage.js'
 
 const pathFor=key=>'moje-garaz/v1/'+(process.env.VERCEL_ENV==='production'?'live':'preview')+'/'+key+'.json'
 const store={
+ async remove(key,etag){
+  if(!etag||!/^accounts\/[a-f0-9]{64}$/.test(key))throw Error('Invalid account')
+  await del(pathFor(key),{ifMatch:etag})
+ },
  async read(key){
   const result=await get(pathFor(key),{access:'private',useCache:false})
   if(!result)return null
@@ -48,21 +52,22 @@ export async function verifiedGarage(req,email){
 
 async function setup(key){
  const secret=await getSecret()
- async function sendCode(email,code){
+ async function sendCode(email,code,purpose){
+  const deleting=purpose==='delete'
   const response=await fetch('https://api.resend.com/emails',{
    method:'POST',signal:AbortSignal.timeout(10000),
    headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
    body:JSON.stringify({
     from:'PGEX Autoservis <poptavky@programenvusxenos.com>',to:[email],
-    subject:'Ověřovací kód pro Moji garáž | PGEX',
-    text:['Moje garáž  /  PGEX','','Váš ověřovací kód je '+code+'.','',
+    subject:deleting?'Smazání účtu Moje garáž | PGEX':'Ověřovací kód pro Moji garáž | PGEX',
+    text:['Moje garáž  /  PGEX','',...(deleting?['Tento kód slouží pouze k trvalému smazání účtu a jeho historie. Sjednané opravy se nezruší.','']:[]),'Váš ověřovací kód je '+code+'.','',
      'Zadejte ho v aplikaci Moje garáž nebo na webu programenvusxenos.com do 10 minut. Kód nikomu nesdělujte, ani pracovníkům servisu.',
-     'Pokud jste o kód nežádali, zprávu ignorujte. Bez ověření účet nevznikne.'].join('\n')
+     deleting?'Pokud jste o smazání nežádali, kód nezadávejte. Váš účet zůstane aktivní.':'Pokud jste o kód nežádali, zprávu ignorujte. Bez ověření účet nevznikne.'].join('\n')
    })
   })
   if(!response.ok||!(await response.json()).id)throw new Error('Mail not accepted')
  }
- return createGarageHandler({store,secret,sendCode,follow:customerUpdates,history:customerHistory})
+ return createGarageHandler({store,secret,sendCode,follow:customerUpdates,history:customerHistory,eraseHistory:eraseCustomerHistory})
 }
 
 let ready
