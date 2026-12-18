@@ -1,4 +1,5 @@
-import { verifiedGarage } from './garage.js';
+import { reviewAddress, reviewSession } from '../shared/garage.js';
+import { getReview, verifiedGarage } from './garage.js';
 import { enqueueInquiry } from "./workshop.js";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
@@ -30,7 +31,9 @@ export default async function handler(req, res) {
  if (data.photos !== undefined && (!Array.isArray(data.photos) || data.photos.length > 0)) return fail(400, "Fotky prosím pošlete samostatným e-mailem. Z formuláře je odeberte nebo obnovte stránku.");
  if (data.website) return fail(400, "Poptávku nelze odeslat.");
  let owner=null;
- if(Object.hasOwn(data,'account')){
+ // A reserved address or test session must never fall back to a real delivery.
+ const testRequest=reviewSession(req)||reviewAddress(data.account);
+ if(!testRequest&&Object.hasOwn(data,'account')){
   try { owner=await verifiedGarage(req,data.account); }
   catch { return fail(503,'Účet nelze ověřit. Poptávka nebyla odeslána.'); }
   if(!owner)return fail(401,'Přihlášení vypršelo. Přihlaste se znovu před odesláním.');
@@ -44,6 +47,15 @@ export default async function handler(req, res) {
  if (!/^[+()\d\s.-]{7,40}$/.test(fields.phone) || fields.phone.replace(/\D/g, "").length < 7) return fail(400, "Zkontrolujte telefonní číslo.");
  if (fields.date && (!/^\d{4}-\d{2}-\d{2}$/.test(fields.date) || (!Number.isFinite(Date.parse(fields.date)) || new Date(fields.date).toISOString().slice(0, 10) !== fields.date))) return fail(400, "Zkontrolujte datum.");
  if (fields.email && !validEmail(fields.email)) return fail(400, "Zkontrolujte e-mailovou adresu.");
+ if(testRequest){
+  try{
+   const review=await getReview();
+   const tracking=await review?.inquiry(req,data.account,fields);
+   if(!tracking)return fail(401,'Přihlaste se znovu k testovacímu účtu.');
+   return res.status(200).json({ok:true,confirmation:'not_requested',tracking,retryAfter:60});
+  }catch{return fail(503,'Zkušební poptávku se nepodařilo uložit.');}
+ }
+ if(reviewAddress(fields.email))return fail(400,'Pro testovací adresu je nutné přihlášení.');
  // Support the existing project variable as well as the standard name.
  const configuredKey = process.env.RESEND_API_KEY?.trim();
  const projectKey = process.env.ProgramEnvusXenos?.trim();

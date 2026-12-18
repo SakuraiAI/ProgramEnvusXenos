@@ -1,47 +1,15 @@
-import {randomBytes} from 'node:crypto'
-import {get,put,del,BlobPreconditionFailedError} from '@vercel/blob'
+import {privateStore,getSecret} from '../shared/garage-store.js'
+import {reviewRoute,reviewConfig,reviewService} from '../shared/review.js'
 import {customerUpdates,customerHistory,eraseCustomerHistory} from './workshop.js'
 import {activeGarage,createGarageHandler} from '../shared/garage.js'
 
-const pathFor=key=>'moje-garaz/v1/'+(process.env.VERCEL_ENV==='production'?'live':'preview')+'/'+key+'.json'
-const store={
- async remove(key,etag){
-  if(!etag||!/^accounts\/[a-f0-9]{64}$/.test(key))throw Error('Invalid account')
-  await del(pathFor(key),{ifMatch:etag})
- },
- async read(key){
-  const result=await get(pathFor(key),{access:'private',useCache:false})
-  if(!result)return null
-  if(result.statusCode!==200 || !result.blob.etag)throw new Error('Storage unavailable')
-  return {value:await new Response(result.stream).json(),etag:result.blob.etag}
- },
- async write(key,value,etag){
-  try{
-   await put(pathFor(key),JSON.stringify(value),{
-    access:'private',addRandomSuffix:false,contentType:'application/json',
-    ...(etag===null?{allowOverwrite:false}:{ifMatch:etag,allowOverwrite:true})
-   })
-   return true
-  }catch(error){
-   if(error instanceof BlobPreconditionFailedError)return false
-   // First-write conflicts can surface as a generic BlobError. Re-read,
-   // but never switch to an unconditional overwrite.
-   if(etag===null && await this.read(key))return false
-   throw error
-  }
- }
-}
+const store=privateStore('moje-garaz/v1/'+(process.env.VERCEL_ENV==='production'?'live':'preview'))
 
-// Generate once per private store/environment. Rotating a provider credential
-// must not change customer identifiers or log out every session.
-async function getSecret(){
- const key='server-key'
- let saved=await store.read(key)
- if(!saved){
-  await store.write(key,{value:randomBytes(32).toString('base64url')},null)
-  saved=await store.read(key)
- }
- return saved?.value.value
+export async function getReview(){
+ const config=reviewConfig()
+ if(!config)return null
+ const storage=privateStore('moje-garaz/review/v1/'+config.id)
+ return reviewService(config,storage,await getSecret(storage))
 }
 
 export async function verifiedGarage(req,email){
@@ -51,7 +19,7 @@ export async function verifiedGarage(req,email){
 }
 
 async function setup(key){
- const secret=await getSecret()
+ const secret=await getSecret(store)
  async function sendCode(email,code,purpose){
   const deleting=purpose==='delete'
   const response=await fetch('https://api.resend.com/emails',{
@@ -75,6 +43,14 @@ export default async function garage(req,res){
  res.setHeader('Cache-Control','private, no-store')
  if(process.env.VERCEL_ENV!=='production'&&req.method!=='GET'){
   return res.status(403).json({ok:false,error:'Registrace je dostupná jen na hlavním webu PGEX.'})
+ }
+ if(reviewRoute(req)){
+  try{
+   const review=await getReview()
+   if(review)return await review.garage(req,res)
+   if(req.method==='GET')return res.status(200).json({ok:true,user:null})
+   return res.status(401).json({ok:false,error:'Testovací účet není dostupný.'})
+  }catch{return res.status(503).json({ok:false,error:'Testovací účet je dočasně nedostupný.'})}
  }
  const key=process.env.RESEND_API_KEY?.trim()||process.env.ProgramEnvusXenos?.trim()
  const mail=/^re_[A-Za-z0-9_-]+$/.test(key||'')
