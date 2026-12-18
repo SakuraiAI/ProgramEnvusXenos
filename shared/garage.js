@@ -51,29 +51,43 @@ function clientNetwork(req) {
  return [...head,...Array(8-head.length-tail.length).fill('0'),...tail].slice(0,4).join(':')+'::/64'
 }
 
-function readSession(req) {
+function sessionToken(req) {
  const pair=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))
- const token=pair?.slice(cookieName.length+1)
+ return pair?.slice(cookieName.length+1)
+}
+export const reviewSession=req=>sessionToken(req)?.startsWith('review.')===true
+
+function readSession(req,review=false) {
+ const raw=sessionToken(req)
+ if(review!==(raw?.startsWith('review.')===true))return null
+ const token=review?raw.slice('review.'.length):raw
  if(!token || !/^[a-f0-9]{64}\.[a-zA-Z0-9_-]{43}$/.test(token))return null
  return {path:'accounts/'+token.slice(0,64),digest:hash(token)}
 }
 
-export async function activeGarage(req,store,now=Date.now){
- const session=readSession(req)
+export async function activeGarage(req,store,now=Date.now,review=false){
+ const session=readSession(req,review)
  if(!session)return null
  const account=(await store.read(session.path))?.value
  if(!account?.sessions?.some(s=>s.expires>now() && equal(s.digest,session.digest)))return null
- return {owner:account.owner??session.path.slice('accounts/'.length),email:account.email,profileId:account.id,legacy:!account.owner}
+ return {...(review?{reviewItems:account.reviewItems}:{}),owner:account.owner??session.path.slice('accounts/'.length),email:account.email,profileId:account.id,legacy:!account.owner}
 }
 
-export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory}) {
+export const accountKey=(secret,email)=>createHmac('sha256',secret).update(JSON.stringify(['email',email])).digest('hex')
+export const reviewAddress=value=>typeof value==='string' && value.trim().toLowerCase().endsWith('@review.invalid')
+
+export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory,review=null}) {
  if(!secret || secret.length<32)throw new Error('Missing garage secret')
+ // Reserved addresses cannot register with the customer service, even when review is disabled.
+ const allowedEmail=email=>review?email===review.email:!reviewAddress(email)
+ const newCode=(purpose,ticket)=>review?review.codeFor(purpose,ticket):String(randomInt(1000000)).padStart(6,'0')
+ const currentUser=req=>activeGarage(req,store,now,!!review)
  const mac = (...args) => createHmac('sha256',secret).update(JSON.stringify(args)).digest('hex')
  // A conditional delete must never remove a subsequently re-created account.
  // A pending marker has no email, login sessions or usable credentials.
  async function finishRemoval(path,snapshot){
   if(!snapshot?.value.retiring)return
-  await eraseHistory(snapshot.value.retiring)
+  if(!review)await eraseHistory(snapshot.value.retiring)
   await store.remove(path,snapshot.etag)
  }
  return async function handler(req,res) {
@@ -86,10 +100,10 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
    return res.status(429).json({ok:false,error:'Příliš mnoho žádostí. Zkuste to prosím později.',retryAfter:seconds})
   }
   try {
-   const session=readSession(req)
+   const session=readSession(req,!!review)
    if(req.method==='GET'){
     if(!session)return ok({user:null})
-    const account=await activeGarage(req,store,now)
+    const account=await currentUser(req)
     if(!account){
      res.setHeader('Set-Cookie',sessionCookie(''))
      return ok({user:null})
@@ -113,7 +127,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
    }catch{return fail(400,'Neplatný požadavek.')}
 
    if(data.action==='deleteStart'||data.action==='deleteConfirm'){
-    if(!eraseHistory||!store.remove)return fail(503,unavailable)
+    if((!review&&!eraseHistory)||!store.remove)return fail(503,unavailable)
     if(!session)return fail(401,'Přihlaste se znovu.')
     const ts=now(), confirm=data.action==='deleteConfirm'
     const allowed=confirm?['action','account','requestId','code']:['action','account']
@@ -122,10 +136,10 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     if(confirm&&(typeof requestId!=='string'||!/^[a-zA-Z0-9_-]{43}$/.test(requestId)||
       typeof code!=='string'||!/^\d{6}$/.test(code)))return fail(400,invalid)
     const challenge=confirm?requestId:randomToken()
-    const digits=confirm?code:String(randomInt(1000000)).padStart(6,'0')
+    const digits=confirm?code:newCode('delete',hash(challenge))
     const proof=mac('delete-only',session.digest,challenge,digits)
     const result=await update(store,session.path,account=>{
-     if(!account||typeof data.account!=='string'||data.account!==account.email||
+     if(!account||!allowedEmail(account.email)||typeof data.account!=='string'||data.account!==account.email||
         !account.sessions?.some(s=>s.expires>now()&&equal(s.digest,session.digest)))return {result:'unauthorized'}
      const pending=account.removal
      if(!confirm){
@@ -146,27 +160,29 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     if(result==='invalid')return fail(400,invalid)
     if(typeof result==='number')return throttled(result)
     if(!confirm){
-     await sendCode(data.account,digits,'delete')
+     if(!review)await sendCode(data.account,digits,'delete')
      return ok({requestId:challenge,expiresIn:lifetime,retryAfter:cooldown})
     }
     await finishRemoval(session.path,await store.read(session.path))
     res.setHeader('Set-Cookie',sessionCookie(''))
     return ok({deleted:true,user:null})
    }
-   if(data.action==='history'&&history){
-    const who=await activeGarage(req,store,now)
+   if(data.action==='history'&&(history||review)){
+    const who=await currentUser(req)
     if(!who||who.email!==data.account)return fail(401,'Přihlaste se znovu ke svému účtu.')
     if(Object.keys(data).some(k=>!['action','account','cursor'].includes(k))||
        (data.cursor!=null&&(typeof data.cursor!=='string'||!/^([a-f0-9]{8})-([a-f0-9]{4})-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(data.cursor))))
      return fail(400,'Neplatný požadavek na historii.')
+    if(review)return ok({items:who.reviewItems,next:null})
     return ok(await history(who.owner,data.cursor??null))
    }
-   if(data.action==='follow'&&follow){
-    const who=await activeGarage(req,store,now)
+   if(data.action==='follow'&&(follow||review)){
+    const who=await currentUser(req)
     if(!who||who.email!==data.account)return fail(401,'Přihlaste se znovu ke svému účtu.')
     if(!Array.isArray(data.ids)||data.ids.length>12||!data.ids.every(id=>
        typeof id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)))
       return fail(400,'Neplatný seznam poptávek.')
+    if(review)return ok({updates:review.updates(who.reviewItems,data.ids)})
     return ok({updates:await follow(who.owner,[...new Set(data.ids)])})
    }
    if(data.action==='logout'){
@@ -181,10 +197,10 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
 
    if(data.action==='start'){
     const email=typeof data.email==='string'?data.email.trim().toLowerCase():''
-    if(!validEmail(email)||!['register','login'].includes(data.mode))return fail(400,'Zkontrolujte e-mailovou adresu.')
+    if(!validEmail(email)||!allowedEmail(email)||!['register','login'].includes(data.mode))return fail(400,'Zkontrolujte e-mailovou adresu.')
     const ip=clientNetwork(req)
     if(!ip)return fail(503,unavailable)
-    const ts=now(), key=mac('email',email)
+    const ts=now(), key=accountKey(secret,email)
     const ipWait=await changeBucket(store,'limits',mac('ip',ip),ts,state=>{
      const times=recent(state?.times,ts)
      if(times.length>=15)return {result:retry(times[0]+hour,ts)}
@@ -200,9 +216,9 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     // and bind it and the challenge nonce together before looking anything up.
     const ref=Buffer.from(email).toString('base64url')+'.'+nonce
     const requestId=ref+'.'+mac('request',ref)
-    const code=String(randomInt(1000000)).padStart(6,'0')
-    const digest=mac('otp',requestId,code)
     const ticket=hash(nonce)
+    const code=newCode('login',ticket)
+    const digest=mac('otp',requestId,code)
     const wait=await changeBucket(store,'pending',key,ts,state=>{
      const times=recent(state?.times,ts)
      if(times.length>=5)return {result:retry(times[0]+hour,ts)}
@@ -210,7 +226,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
      return {value:{times:[...times,ts],until:ts+hour,ticket,digest,tries:0,expires:ts+lifetime*1000,generation}}
     })
     if(wait)return throttled(wait)
-    try{await sendCode(email,code)}catch{
+    try{if(!review)await sendCode(email,code)}catch{
      await changeBucket(store,'pending',key,now(),state=>state?.ticket===ticket?
       {value:{times:state.times,until:state.until}}:{})
      return fail(503,'Kód se nepodařilo odeslat. Zkuste to prosím za chvíli.')
@@ -225,7 +241,8 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
    const [encoded,nonce,sig]=requestId.split('.')
    if(!equal(sig,mac('request',encoded+'.'+nonce)))return fail(400,invalid)
    const email=Buffer.from(encoded,'base64url').toString()
-   const key=mac('email',email)
+   if(!allowedEmail(email))return fail(400,invalid)
+   const key=accountKey(secret,email)
    const verified=await changeBucket(store,'pending',key,now(),state=>{
     if(!state?.ticket||!equal(state.ticket,hash(nonce))||state.expires<=now()||state.tries>=5)return {}
     const correct=equal(state.digest,mac('otp',requestId,code))
@@ -238,14 +255,42 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
    const profile=await update(store,'accounts/'+key,existing=>{
     if(existing?.retiring||verified.generation!==(existing?.id??null))return {}
     // Existing accounts keep their links. A new registration always gets a fresh owner.
-    const account=existing||{id:randomUUID(),owner:randomBytes(32).toString('hex'),email,createdAt:ts,sessions:[]}
+    const account=existing||{...(review?{reviewItems:review.seed(ts)}:{}),id:randomUUID(),owner:randomBytes(32).toString('hex'),email,createdAt:ts,sessions:[]}
     const sessions=account.sessions.filter(s=>s.expires>ts).slice(-7)
     sessions.push({digest:hash(token),expires:ts+sessionSeconds*1000})
     return {next:{...account,sessions},result:{profileId:account.id,legacy:!account.owner}}
    })
    if(!profile)return fail(400,invalid)
-   res.setHeader('Set-Cookie',sessionCookie(token))
+   res.setHeader('Set-Cookie',sessionCookie(review?'review.'+token:token))
    return ok({user:{email},...profile})
   }catch{return fail(503,unavailable)}
  }
+}
+
+// A review request has no workshop owner, email or payment side effects.
+// Keep just the same compact history fields as the app and preserve the example.
+export async function appendReviewItem(req,store,email,{vehicle,service,date},now){
+ const session=readSession(req,true)
+ if(!session)return null
+ const ts=now(),id=randomUUID()
+ return update(store,session.path,account=>{
+  if(account?.email!==email||!account.reviewItems?.length||
+   !account.sessions?.some(s=>s.expires>now()&&equal(s.digest,session.digest)))return {result:null}
+  const items=account.reviewItems
+  const prior=items.find(r=>r.stage==='sent'&&ts-r.sentAt<60000&&r.vehicle===vehicle&&r.service===service&&r.date===date)
+  if(prior)return {result:prior.id}
+  const row={id,vehicle,service,date,sentAt:ts,stage:'sent',revision:0,appointment:null}
+  return {next:{...account,reviewItems:[row,...items.slice(0,-1).slice(0,8),items.at(-1)]},result:id}
+ })
+}
+
+export async function limitMailbox(req,store,secret,ts){
+ const ip=clientNetwork(req)
+ if(!ip)return false
+ const key=createHmac('sha256',secret).update('mailbox:'+ip).digest('hex')
+ return changeBucket(store,'mail-limits',key,ts,state=>{
+  const times=recent(state?.times,ts)
+  if(times.length>=30)return {result:false}
+  return {value:{times:[...times,ts],until:ts+hour},result:true}
+ })
 }

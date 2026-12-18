@@ -1,0 +1,71 @@
+// One dedicated synthetic tenant. The deployment holds the SHA-256 verifier of
+// a uniformly random 192-bit password. No account or inbox is enabled by default.
+import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
+import {accountKey,reviewAddress,reviewSession,createGarageHandler,appendReviewItem,limitMailbox} from './garage.js'
+
+const hash=s=>createHash('sha256').update(s).digest('hex')
+export function reviewConfig(env=process.env){
+ const verifier=env.PGEX_APP_REVIEW_SHA256?.trim()
+ if(env.VERCEL_ENV!=='production'||!verifier||!/^[a-f0-9]{64}$/.test(verifier))return null
+ const id=hash('pgex-review-v1:'+verifier)
+ return {id,email:'garage-'+id.slice(0,16)+'@review.invalid',verifier}
+}
+
+// Routing hints are not credentials. The selected handler always checks the
+// server-signed request, exact address, OTP, session and account generation.
+export function reviewRoute(req){
+ let body=req.body
+ if(typeof body==='string' && body.length<=2048){
+  try{body=JSON.parse(body)}catch{return false}
+ }
+ if(req.method==='POST'&&body?.action==='start')return reviewAddress(body.email)
+ if(req.method==='POST'&&body?.action==='verify'){
+  const id=body.requestId
+  return typeof id==='string'&&id.length<=512&&reviewAddress(Buffer.from(id.split('.')[0],'base64url').toString())
+ }
+ return reviewSession(req)||reviewAddress(body?.account)
+}
+
+export function reviewService(config,store,secret,now=Date.now){
+ const mac=(...values)=>createHmac('sha256',secret).update(JSON.stringify(values)).digest()
+ const {email,verifier}=config
+ const key=accountKey(secret,email)
+ // The ticket is a digest of a fresh random challenge. Only the test inbox
+ // can render the matching six digits. No fixed code or stored cleartext OTP.
+ function codeFor(purpose,ticket){
+  const n=mac('review-inbox-v1',purpose,ticket).readUInt32BE(0)
+  return String(n%1000000).padStart(6,'0')
+ }
+ function seed(ts){
+  const appointment=Math.floor(ts/60000)*60000-3600000
+  return [{id:randomUUID(),vehicle:'Škoda Octavia · DEMO',service:'Diagnostika',
+   date:'',sentAt:ts-86400000,stage:'working',revision:2,appointment}]
+ }
+ function updates(items,ids){
+  return items.filter(row=>ids.includes(row.id)).map(({id,stage,appointment,revision})=>({id,stage,appointment,revision}))
+ }
+ const garage=createGarageHandler({store,secret,now,review:{email,codeFor,seed,updates}})
+ async function inquiry(req,account,fields){
+  if(account!==email)return null
+  return appendReviewItem(req,store,email,fields,now)
+ }
+ async function inbox(req,username,password){
+  if(!await limitMailbox(req,store,secret,now()))return {status:429}
+  if(typeof username!=='string'||typeof password!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(password)||
+     !timingSafeEqual(Buffer.from(hash(password),'hex'),Buffer.from(verifier,'hex'))||
+     username.trim().toLowerCase()!==email)return {status:403}
+  const [bucket,record]=await Promise.all([store.read('pending/'+key.slice(0,2)),store.read('accounts/'+key)])
+  const account=record?.value
+  const login=bucket?.value[key]
+  const removal=account?.removal
+  const messages=[]
+  function append(item,purpose){
+   if(!item?.ticket||item.expires<=now()||item.tries>=5)return
+   messages.push({purpose,code:codeFor(purpose,item.ticket),expires:item.expires})
+  }
+  if(!account?.retiring&&login?.generation===(account?.id??null))append(login,'login')
+  if(account?.sessions?.some(s=>s.expires>now()&&s.digest===removal?.session))append(removal,'delete')
+  return {status:200,messages}
+ }
+ return {garage,inquiry,inbox}
+}
