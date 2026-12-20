@@ -1,3 +1,5 @@
+import {invoicePage,publishInvoice,eraseInvoices} from '../shared/customer-invoices.js'
+import {livePush} from '../shared/garage-push.js'
 import {createHash,verify} from 'node:crypto'
 import {get,put,list,del} from '@vercel/blob'
 
@@ -21,9 +23,11 @@ export async function enqueueInquiry(receipt,fields,storage=store,owner=null) {
  const item={version:1,id,receivedAt:new Date().toISOString(),fields}
  if(owner){
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Invalid account')
-  const link={id,owner,revision:0,stage:'sent',appointment:null}
+  // An unindexed link (e.g. a delayed queue write) never holds a repair update.
+  const link={id,owner}
   try{await saveStatus(storage,link,null)}catch(error){
    const prior=await readStatus(storage,id)
+   if(prior?.value.retired)return
    if(prior?.value.owner!==owner)throw error
   }
   item.linked=true
@@ -55,21 +59,39 @@ async function readStatus(storage,id){
  if(!res)return null
  if(res.statusCode!==200||!res.blob?.etag)throw Error('Read failed')
  const value=await new Response(res.stream).json()
- if(value.id!==id)throw Error('Invalid id')
+ if(value.retired===true&&Object.keys(value).length===1)return {value,etag:res.blob.etag}
+ if(value.id!==id||!validOwner(value.owner)||'retired' in value)throw Error('Invalid link')
  return {value,etag:res.blob.etag}
 }
 async function saveStatus(storage,value,etag){
- await storage.put(statusPath(value.id),JSON.stringify(value),{
+ await storage.put(statusPath(value.id),JSON.stringify(value.retired?{retired:true}:value),{
   access:'private',contentType:'application/json',addRandomSuffix:false,abortSignal:timeout(),
   ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
  })
 }
+// A terminal marker blocks delayed writes and replays of the original receipt.
+// Never erase another customer's status, even if an index contains a stale ID.
+async function retireStatus(storage,owner,id){
+ for(let attempt=0;attempt<5;attempt++){
+  const current=await readStatus(storage,id)
+  if(!current||current.value.retired||current.value.owner!==owner)return
+  try{
+   await saveStatus(storage,{id,retired:true},current.etag)
+   return
+  }catch(error){if(attempt===4)throw error}
+ }
+}
 export async function customerUpdates(owner,ids,storage=store){
- if(!ready()||!/^[a-f0-9]{64}$/.test(owner))throw Error('Not available')
+ if(!ready()||!validOwner(owner))throw Error('Not available')
+ const {items}=await loadIndex(storage,owner)
+ const active=new Set(items.map(item=>item.id))
+ return readUpdates(storage,owner,ids.filter(id=>active.has(id)))
+}
+async function readUpdates(storage,owner,ids){
  const rows=await Promise.all(ids.map(async id=>{
   const data=(await readStatus(storage,id))?.value
   if(!data||data.owner!==owner)return null
-  return {id,revision:data.revision,stage:data.stage,appointment:data.appointment}
+  return {id,revision:data.revision??0,stage:data.stage??'sent',appointment:data.appointment??null}
  }))
  return rows.filter(Boolean)
 }
@@ -85,49 +107,82 @@ function summary({id,vehicle,service,date,sentAt}){
 async function loadIndex(storage,owner){
  if(!validOwner(owner))throw Error('Unknown account')
  const res=await storage.get(historyPath(owner),{access:'private',useCache:false,abortSignal:timeout()})
- if(!res)return {items:[],etag:null}
+ if(!res)return {items:[],pending:[],etag:null}
  if(res.statusCode!==200||!res.blob?.etag)throw Error('History unavailable')
  const data=await new Response(res.stream).json()
- if(data.retired===true)return {items:[],etag:res.blob.etag,retired:true}
- const {items}=data
- if(!Array.isArray(items)||items.length>100)throw Error('Invalid history')
- return {items:items.map(summary),etag:res.blob.etag}
+ const {items=[],pending=[],retired=false}=data
+ if(typeof retired!=='boolean'||(!retired&&!data.items)||!Array.isArray(items)||items.length>100||
+    (retired&&items.length)||!Array.isArray(pending)||pending.length>100||
+    !pending.every(id=>typeof id==='string'&&uuid.test(id)))throw Error('Invalid history')
+ const rows=items.map(summary)
+ if(new Set([...rows.map(r=>r.id),...pending]).size!==rows.length+pending.length)throw Error('Invalid history IDs')
+ return {items:rows,pending,retired,etag:res.blob.etag}
+}
+async function writeIndex(storage,owner,data,etag){
+ await storage.put(historyPath(owner),JSON.stringify(data),{
+  access:'private',contentType:'application/json',addRandomSuffix:false,abortSignal:timeout(),
+  ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
+ })
+}
+// Hide removed rows and persist their IDs in one conditional write. A timeout
+// at any later step leaves a resumable cleanup, never an empty success.
+async function cleanIndex(storage,owner){
+ for(let attempt=0;attempt<5;attempt++){
+  const index=await loadIndex(storage,owner)
+  const {pending,items,retired,etag}=index
+  if(!pending.length)return index
+  for(let i=0;i<pending.length;i+=8){
+   await Promise.all(pending.slice(i,i+8).map(id=>retireStatus(storage,owner,id)))
+  }
+  try{
+   await writeIndex(storage,owner,retired?{retired:true}:{items},etag)
+  }catch(error){if(attempt===4)throw error}
+ }
+ const index=await loadIndex(storage,owner)
+ if(index.pending.length)throw Error('History cleanup incomplete')
+ return index
 }
 async function remember(storage,owner,input){
  const row=summary(input)
  for(let attempt=0;attempt<5;attempt++){
-  const {items,etag,retired}=await loadIndex(storage,owner)
+  const {items,etag,retired}=await cleanIndex(storage,owner)
   // A late workshop acknowledgement must never recreate deleted history.
-  if(retired)return
+  if(retired)return retireStatus(storage,owner,row.id)
   const prior=items.find(r=>r.id===row.id)
   if(prior){
    if(prior.vehicle!==row.vehicle||prior.service!==row.service||prior.date!==row.date)throw Error('Conflicting summary')
    return
   }
-  const next=[...items,row].sort((a,b)=>b.sentAt-a.sentAt||a.id.localeCompare(b.id)).slice(0,100)
+  const link=await readStatus(storage,row.id)
+  if(link?.value.retired)return
+  if(link?.value.owner!==owner)throw Error('Missing link')
+  const next=[...items,row].sort((a,b)=>b.sentAt-a.sentAt||a.id.localeCompare(b.id))
+  const pending=next.splice(100).map(item=>item.id)
   try {
-   await storage.put(historyPath(owner),JSON.stringify({items:next}),{
-    access:'private',contentType:'application/json',addRandomSuffix:false,abortSignal:timeout(),
-    ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
-   })
-   return
-  }catch(error){if(attempt===4)throw error}
+   await writeIndex(storage,owner,pending.length?{items:next,pending}:{items:next},etag)
+  }catch(error){if(attempt===4)throw error;continue}
+  if(pending.length)await cleanIndex(storage,owner)
+  return
  }
 }
+export async function customerInvoices(owner,offset,document){
+ if(!ready()||!validOwner(owner))throw Error('Not available')
+ return invoicePage(store,owner,offset,document)
+}
 export async function eraseCustomerHistory(owner,storage=store){
+ await eraseInvoices(storage,owner)
  if(!ready()||!validOwner(owner))throw Error('Not available')
  // A write barrier also covers requests accepted just before deletion. Keep
  // only a non-reusable marker, without any vehicles, dates or request IDs.
  for(let attempt=0;attempt<5;attempt++){
-  const {etag,retired}=await loadIndex(storage,owner)
+  const {items,etag,retired}=await cleanIndex(storage,owner)
   if(retired)return
+  const pending=items.map(item=>item.id)
   try{
-   await storage.put(historyPath(owner),JSON.stringify({retired:true}),{
-    access:'private',contentType:'application/json',addRandomSuffix:false,abortSignal:timeout(),
-    ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
-   })
-   return
-  }catch(error){if(attempt===4)throw error}
+   await writeIndex(storage,owner,pending.length?{retired:true,pending}:{retired:true},etag)
+  }catch(error){if(attempt===4)throw error;continue}
+  if(pending.length)await cleanIndex(storage,owner)
+  return
  }
 }
 async function rememberEnvelope(storage,owner,item){
@@ -141,13 +196,13 @@ export async function customerHistory(owner,cursor,storage=store){
  if(cursor&&!start)throw Error('History changed')
  const page=items.slice(start,start+10)
  // Re-check the authoritative owner even if the private index is stale or corrupted.
- const states=await customerUpdates(owner,page.map(i=>i.id),storage)
+ const states=await readUpdates(storage,owner,page.map(i=>i.id))
  const byId=new Map(states.map(r=>[r.id,r]))
  return {items:page.filter(i=>byId.has(i.id)).map(i=>({...i,...byId.get(i.id)})),
          next:start+page.length<items.length?page.at(-1).id:null}
 }
 
-async function publish(storage,event){
+async function publish(storage,event,push){
  if(!event||typeof event.id!=='string'||!uuid.test(event.id)||!Number.isSafeInteger(event.revision)||event.revision<1||
     !stages.includes(event.stage)||Object.keys(event).some(k=>!['id','revision','stage','appointment'].includes(k)))return 400
  const {id,revision,stage,appointment}=event
@@ -155,41 +210,85 @@ async function publish(storage,event){
  const record=await readStatus(storage,id)
  if(!record)return 404
  const old=record.value
+ if(old.retired)return 200
+ const index=await loadIndex(storage,old.owner)
+ if(index.retired||index.pending.includes(id)){
+  await retireStatus(storage,old.owner,id)
+  return 200
+ }
+ // A delayed acknowledgement or restore must establish membership first.
+ if(!index.items.some(item=>item.id===id))return 503
  if(old.revision>revision)return 409
- if(old.revision===revision)return old.stage===stage&&old.appointment===appointment?200:409
- await saveStatus(storage,{...old,revision,stage,appointment},record.etag)
+ // Only a new stage can alert. A retry of the same revision can only
+ // retry recipients for whom Apple explicitly rejected this delivery.
+ const replay=old.revision===revision
+ if(replay&&(old.stage!==stage||old.appointment!==appointment))return 409
+ if(replay&&!old.retryAlert)return 200
+ const {retryAlert,...base}=old
+ const updated={...base,revision,stage,appointment}
+ const alert=push?.enabled&&(replay||old.stage!==stage)
+ let leases=[]
+ if(alert){
+  if(replay)leases=retryAlert.leases
+  else leases=(await push.recipients(old.owner)).map(r=>r.lease)
+ }
+ // Claim delivery with the same conditional write which saves the new state.
+ // A concurrent request cannot send the same alert twice.
+ await saveStatus(storage,updated,record.etag)
+ if(leases.length){
+  const current=await readStatus(storage,id)
+  if(current?.value.revision!==revision||current.value.owner!==old.owner)return 200
+  const retry=await push.deliver(old.owner,event,leases)
+  const attempt=(retryAlert?.attempt&&replay?retryAlert.attempt:0)+1
+  if(retry.length&&attempt<4){
+   await saveStatus(storage,{...updated,retryAlert:{leases:retry,attempt}},current.etag)
+   return 503
+  }
+  if(retry.length)console.error('Apple notification delivery unavailable')
+ }
  return 200
 }
 
 // Only authenticated outgoing calls from the workshop. No garage cookies, no dynamic paths.
-export function workshop(storage,key) {
+export function workshop(storage,key,push=livePush) {
  return async function(req,res) {
   res.setHeader('Cache-Control','private, no-store')
   res.setHeader('X-Content-Type-Options','nosniff')
   const fail=code=>res.status(code).json({ok:false})
   if(req.method!=='POST')return fail(405)
-  if(!req.headers['content-type']?.startsWith('application/json')||Number(req.headers['content-length'])>4096)return fail(400)
+  if(!req.headers['content-type']?.startsWith('application/json')||Number(req.headers['content-length'])>1250000)return fail(400)
   const {message,signature}=req.body||{}
-  if(typeof message!=='string'||message.length>2000||typeof signature!=='string'||signature.length!==86||
+  if(typeof message!=='string'||message.length>1220000||typeof signature!=='string'||signature.length!==86||
      !verify(null,Buffer.from('pgex-workshop-v1\n'+message),key,Buffer.from(signature,'base64url')))return fail(403)
   let data
   try {data=JSON.parse(message)} catch {return fail(400)}
+  if(data?.action!=='invoice'&&message.length>2000)return fail(400)
   if(!Number.isSafeInteger(data?.at)||Math.abs(data.at-Date.now())>180000||!uuid.test(data?.nonce))return fail(403)
   if(!ready())return fail(503)
   const ok=value=>res.status(200).json({ok:true,nonce:data.nonce,...value})
   try {
+   if(data.action==='invoice'){
+    if(typeof data.event?.id!=='string'||!uuid.test(data.event.id))return fail(400)
+    const link=(await readStatus(storage,data.event.id))?.value
+    if(!link||link.retired||!validOwner(link.owner))return fail(404)
+    const index=await loadIndex(storage,link.owner)
+    if(!index.items.some(it=>it.id===data.event.id))return fail(404)
+    const status=await publishInvoice(storage,link.owner,data.event)
+    return status===200?ok({revision:data.event.revision}):fail(status)
+   }
    if(data.action==='restore'){
     // A signed workshop can restore only a pre-existing, linked record, never reassign it.
     if(!data.summary||Object.keys(data.summary).sort().join(',')!=='date,id,sentAt,service,vehicle')return fail(400)
     let row
     try{row=summary(data.summary)}catch{return fail(400)}
     const linked=await readStatus(storage,row.id)
+    if(linked?.value.retired)return ok({restored:false,retired:true})
     if(!linked||!validOwner(linked.value.owner))return fail(404)
     await remember(storage,linked.value.owner,row)
     return ok({restored:true})
    }
    if(data.action==='publish'){
-    const result=await publish(storage,data.event)
+    const result=await publish(storage,data.event,push)
     return result===200?ok({revision:data.event.revision}):fail(result)
    }
    if(data.action==='ack'){
@@ -203,6 +302,7 @@ export function workshop(storage,key) {
      if(item.id!==id)throw Error('Mismatched item')
      if(item.linked){
       const linked=await readStatus(storage,id)
+      if(linked?.value.retired)continue
       if(!linked||!validOwner(linked.value.owner))throw Error('Missing link')
       await rememberEnvelope(storage,linked.value.owner,item)
      }
