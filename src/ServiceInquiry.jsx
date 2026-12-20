@@ -46,9 +46,12 @@ export default function ServiceInquiry({ initialService, initialDescription = ""
     throw new Error(result.error || "Poptávky odesíláte příliš rychle. Počkejte prosím na dokončení odpočtu.");
    }
    if (response.status === 413) throw new Error("Poptávka je příliš dlouhá. Zkraťte prosím popis a zkuste to znovu.");
+   if ((response.status >= 500 && !result?.error) || (response.ok && (!result?.ok || result.queued !== true))) {
+    throw new Error("Přijetí nelze ověřit. Před dalším odesláním nám prosím zavolejte.");
+   }
    if (!response.ok || !result.ok) throw new Error(result.error || "Odeslání není dostupné.");
    setSent({ confirmation: result.confirmation, email: data.email });
-  } catch (failure) { setError(failure instanceof SyntaxError || failure.name === "TimeoutError" ? "Odeslání se nepodařilo potvrdit. Zkuste to znovu nebo nám zavolejte." : failure.message || "Poptávku se nepodařilo odeslat."); }
+  } catch (failure) { setError(["SyntaxError", "TypeError", "TimeoutError", "AbortError"].includes(failure.name) ? "Přijetí nelze ověřit. Před dalším odesláním nám prosím zavolejte." : failure.message || "Poptávku se nepodařilo odeslat."); }
   finally { pending.current = false; setSending(false); }
  }
  return <section className="portal-document">
@@ -71,7 +74,7 @@ export default function ServiceInquiry({ initialService, initialDescription = ""
    </fieldset>
    <p className="contact-note">Údaje použijeme k vyřízení vaší poptávky. Podrobnosti najdete v <a href="/ochrana-osobnich-udaju.html" target="_blank" rel="noopener noreferrer">informacích o zpracování osobních údajů</a>. Odesláním ani e-mailovým potvrzením ještě nevzniká rezervace termínu.</p>
    <button className="gateway-button" type="submit" disabled={sending || Boolean(sent) || retrySeconds > 0}>{sending ? "Odesílání…" : sent ? "Poptávka odeslána" : retrySeconds > 0 ? `Zkusit znovu za ${retrySeconds} s` : embedded ? "Odeslat servisní poptávku" : "Odeslat servisní poptávku →"}</button>
-   {sent && <div className="inquiry-success" role="status" tabIndex={-1} ref={resultRef}><strong>Děkujeme, poptávka byla přijata k odeslání do servisu.</strong><p>Ozveme se na uvedený telefon a domluvíme podrobnosti. Termín platí až po našem potvrzení.</p>{sent.email && <p>{sent.confirmation === "accepted" ? `Potvrzení přijetí jsme předali k odeslání na ${sent.email}. Pokud nedorazí, zkontrolujte i složku spam.` : "Potvrzovací e-mail se nepodařilo potvrdit, ale poptávka pro servis už byla přijata. Znovu ji neposílejte; ozveme se vám telefonicky."}</p>}</div>}
+   {sent && <div className="inquiry-success" role="status" tabIndex={-1} ref={resultRef}><strong>Poptávka je uložená ve frontě pro servis.</strong><p>Převzetí dílnou zatím není potvrzené. Termín platí až po domluvě se servisem.</p>{sent.email && <p>{sent.confirmation === "accepted" ? `Kopii poptávky jsme předali k odeslání na ${sent.email}. Pokud nedorazí, zkontrolujte i složku spam.` : "Odeslání kopie se nepodařilo potvrdit. Poptávka je uložená, neposílejte ji znovu."}</p>}</div>}
    {error && <p role="alert" tabIndex={-1} ref={resultRef}>{error} Údaje zůstaly ve formuláři. Kontakt: <a href="mailto:programenvus@gmail.com">programenvus@gmail.com</a> · <a href="tel:+420737781046">+420 737 781 046</a></p>}
   </form>
   {!embedded && <aside className="inquiry-help inquiry-help-refined" aria-labelledby="inquiry-help-title"><div><p className="portal-eyebrow">TELEFONICKÁ DOMLUVA</p><h2 id="inquiry-help-title">Zavolejte do servisu</h2><p>Poradíme s dalším postupem a domluvíme návštěvu.</p><dl className="inquiry-help-hours"><div><dt>Pondělí–pátek</dt><dd>7:00–20:00</dd></div><div><dt>Sobota–neděle</dt><dd>9:00–18:30</dd></div></dl></div><div className="inquiry-help-actions"><a className="gateway-button outline" href="tel:+420737781046">Zavolat +420 737 781 046</a><a href="/kontakt?oblast=autoservis">Adresa a navigace do servisu →</a></div></aside>}

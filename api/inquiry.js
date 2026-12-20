@@ -56,6 +56,8 @@ export default async function handler(req, res) {
   }catch{return fail(503,'Zkušební poptávku se nepodařilo uložit.');}
  }
  if(reviewAddress(fields.email))return fail(400,'Pro testovací adresu je nutné přihlášení.');
+ // A hosted preview must never notify the real workshop.
+ if (process.env.VERCEL_ENV!=='production') return fail(503,'Odesílání je dostupné jen na hlavním webu servisu.');
  // Support the existing project variable as well as the standard name.
  const configuredKey = process.env.RESEND_API_KEY?.trim();
  const projectKey = process.env.ProgramEnvusXenos?.trim();
@@ -91,12 +93,25 @@ export default async function handler(req, res) {
    return throttled(3, "Předchozí odeslání se ještě zpracovává. Za chvíli můžete zkusit znovu.");
   }
   if (!result.ok || !response?.id) { console.error("Inquiry delivery rejected", result.status); return fail(502, "Poptávku se nepodařilo odeslat. Zkuste to znovu nebo nám zavolejte."); }
-  // Retain email delivery as a fallback if the private queue is unavailable.
+  // The workshop mail is a fallback. Only durable queuing permits a receipt.
+  // Retry only the queue write with the original provider ID, never the mail.
   let tracking;
-  try { tracking=await enqueueInquiry(response.id, fields,undefined,owner); }
-  catch { console.error("Workshop queue unavailable. Reconcile from workshop email."); }
-  // The workshop copy is the primary delivery. A failed receipt must never
-  // report the whole inquiry as failed and encourage a duplicate submission.
+  const started=Date.now();
+  for(let attempt=0;attempt<3;attempt++){
+   try{
+    const queued=await enqueueInquiry(response.id,fields,undefined,owner);
+    if(!queued)throw Error('Missing queue receipt');
+    if(owner)tracking=queued;
+    break;
+   }catch{
+    if(attempt===2||Date.now()-started>=6000){
+     console.error('Workshop queue unconfirmed. Reconcile from workshop email.');
+     return fail(503,'Přijetí poptávky do systému dílny nelze ověřit. Zpráva mohla dorazit e-mailem. Před dalším odesláním nám prosím zavolejte.');
+    }
+    await new Promise(resolve=>setTimeout(resolve,attempt===0?150:450));
+   }
+  }
+  // Failure of the optional receipt must not make a queued inquiry fail.
   let confirmation = "not_requested";
   if (fields.email) {
    confirmation = "unavailable";
@@ -106,8 +121,8 @@ export default async function handler(req, res) {
      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": `inquiry-receipt-${response.id}` },
      body: JSON.stringify({
       from: "PGEX Autoservis <poptavky@programenvusxenos.com>", to: [fields.email], reply_to: "programenvus@gmail.com",
-      subject: "PGEX Autoservis — přijetí servisní poptávky",
-      text: ["Dobrý den,", "", "děkujeme za servisní poptávku. Přijali jsme ji k vyřízení a ozveme se vám na uvedený telefon.", "", "TOTO NENÍ POTVRZENÍ REZERVACE. Požadovaný termín i rozsah práce s vámi teprve domluvíme. Termín platí až po našem osobním potvrzení.", "", "Přehled údajů z formuláře:", summary, "", "Potřebujete něco upřesnit? Odpovězte na tento e-mail nebo zavolejte +420 737 781 046.", "PGEX Autoservis · Suchdolská 710, Horoměřice", "https://programenvusxenos.com/autoservis", "", "Jde o automatické potvrzení požadavku z našeho webu. Pokud jste jej neodeslali, tuto zprávu ignorujte."].join("\n")
+      subject: "PGEX Autoservis — uložení poptávky pro servis",
+      text: ["Dobrý den,", "", "Vaši poptávku jsme uložili do fronty pro servis. Dílna zatím nepotvrdila převzetí. O termínu se s vámi domluvíme zvlášť.", "", "TOTO NENÍ POTVRZENÍ REZERVACE. Požadovaný termín i rozsah práce s vámi teprve domluvíme. Termín platí až po našem osobním potvrzení.", "", "Přehled údajů z formuláře:", summary, "", "Potřebujete něco upřesnit? Odpovězte na tento e-mail nebo zavolejte +420 737 781 046.", "PGEX Autoservis · Suchdolská 710, Horoměřice", "https://programenvusxenos.com/autoservis", "", "Jde o automatické potvrzení požadavku z našeho webu. Pokud jste jej neodeslali, tuto zprávu ignorujte."].join("\n")
      })
     });
     const accepted = await receipt.json();
@@ -115,6 +130,6 @@ export default async function handler(req, res) {
     else console.error("Inquiry receipt rejected", receipt.status);
    } catch { console.error("Inquiry receipt unavailable"); }
   }
-  return res.status(200).json({ ok: true, confirmation, retryAfter: retryAfter(), ...(tracking?{tracking}:{}) });
- } catch { console.error("Inquiry delivery unavailable"); return fail(502, "Odeslání se nepodařilo potvrdit. Zkuste to znovu nebo nám zavolejte."); }
+  return res.status(200).json({ ok: true, queued: true, confirmation, retryAfter: retryAfter(), ...(tracking?{tracking}:{}) });
+ } catch { console.error("Inquiry delivery unavailable"); return fail(502, "Odeslání se nepodařilo potvrdit. Před dalším odesláním nám prosím zavolejte."); }
 }

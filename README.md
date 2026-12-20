@@ -59,11 +59,10 @@ Dokumentace: [Resend idempotency keys](https://resend.com/docs/dashboard/emails/
 ## Potvrzení přijetí
 
 - E-mail je nepovinný. Zůstává povinný telefon pro domluvu termínu. U zprávy pro servis je `reply_to` zákazníkův ověřený formát adresy (jinak servisní schránka).
-- Po přijetí zprávy pro servis Resendem se na zadanou adresu odešle samostatný přehled požadavku. Potvrzení výslovně není rezervací. API rozlišuje `confirmation: accepted / unavailable / not_requested`; chyba potvrzení nezneplatní již přijatou poptávku.
-- Při e-mailu se čerpají **dvě odeslané zprávy** z limitu Resendu, bez něj jedna. Přijetí API není zárukou doručení do schránky. Zprávy se odesílají postupně; potvrzení zákazníkovi následuje až po přijetí zprávy pro servis.
-- Potvrzení má vlastní idempotency key odvozený z ID zprávy pro servis. Ochrana proti duplicitní hlavní zprávě je stále omezená na výše popsané časové okno. Bez databáze nebo fronty nemáme trvalou záruku ani automatické doručení potvrzení po výpadku.
-- Testy mockují pouze externí Resend; skutečný handler ověřuje validaci, příjemce, opakování, částečné selhání a odmítnutí fotek ze staršího formuláře. Testy neposílají žádné skutečné e-maily.
-
+- Ostrý web i aplikace používají stejný příjem. Zpráva pro dílnu odchází první. Odpověď s příznakem `queued: true` a kopii pro zákazníka lze odeslat až po ověřeném zápisu do soukromé fronty. Převzetí dílnou a potvrzení termínu jsou samostatné kroky.
+- Při poruše se stejným ID zprávy opakujeme jen zápis do fronty. Proběhnou nejvýše tři pokusy, další nezačne po překročení časového limitu. Při ztrátě odpovědi porovnáme obsah existujícího záznamu. Pokud uložení nelze potvrdit, vrátíme 503 bez potvrzovacího e-mailu a zákazník má přijetí ověřit telefonicky. Dílna při výpadku zkontroluje i e-mail. Opakování celého formuláře po přechodu do další minuty může vytvořit novou poptávku.
+- Kopie zákazníkovi má vlastní klíč odvozený z ID zprávy pro servis. API rozlišuje `confirmation: accepted / unavailable / not_requested`. Selhání této kopie neruší uloženou poptávku. Přijetí poskytovatelem nedokládá doručení do schránky.
+- Mimo produkční prostředí je běžné odesílání vypnuté. Přístup kontrolora má vlastní oddělený postup. Příkaz `npm run test:inquiry` zkouší tyto stavy s místním úložištěm v paměti a náhradou e-mailové služby.
 
 Formulář přijímá pouze textové údaje (JSON nejvýše 16 000 B). Fotky lze poslat samostatně e-mailem. Starší otevřený formulář s přílohami dostane vysvětlení, aby nedošlo k jejich tichému zahození.
 

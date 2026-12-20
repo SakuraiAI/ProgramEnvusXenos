@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import handler from "./api/inquiry.js";
+import "./scripts/inquiry-storage-fixture.mjs";
+const {default:handler}=await import("./api/inquiry.js");
 
 const payload = { name: "Test", phone: "+420777123456", vehicle: "Test vehicle", description: "TEST", service: "", date: "", website: "" };
 const saved = { fetch: globalThis.fetch, now: Date.now, key: process.env.RESEND_API_KEY, alias: process.env.ProgramEnvusXenos, vercel: process.env.VERCEL };
