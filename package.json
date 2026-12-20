@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:technology": "node --test scripts/test-technology.mjs",
-    "test:inquiry": "node test-inquiry.mjs && node test-inquiry-features.mjs",
+    "test:inquiry": "node test-inquiry.mjs && node test-inquiry-features.mjs && node --test test-inquiry-queue.mjs",
     "test:garage": "node --test test-garage.mjs"
   },
   "dependencies": {

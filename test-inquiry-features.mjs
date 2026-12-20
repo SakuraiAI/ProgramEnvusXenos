@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import handler from "./api/inquiry.js";
+import {resetInbox} from "./scripts/inquiry-storage-fixture.mjs";
+const {default:handler}=await import("./api/inquiry.js");
 import { MAX_REQUEST_BYTES, validEmail } from "./shared/inquiry.js";
 
 const saved = { fetch: globalThis.fetch, now: Date.now, key: process.env.RESEND_API_KEY, vercel: process.env.VERCEL };
 const payload = { name: "Testovací zákazník", phone: "+420777123456", vehicle: "Škoda Octavia", description: "Kontrolka motoru", date: "2026-11-05", email: "customer+test@example.com" };
 let requests, records, delivered, receiptMode, workshopMode;
 function reset() {
+ resetInbox();
  requests = []; records = new Map(); delivered = 0; receiptMode = "ok"; workshopMode = "ok";
  globalThis.fetch = async (url, options) => {
   assert.equal(url, "https://api.resend.com/emails");
