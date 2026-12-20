@@ -43,25 +43,50 @@ export async function publishInvoice(storage,owner,event){
  if(invoice===null?pdf!==null:(!valid(invoice)||typeof pdf!=='string'||pdf.length>1200000||!pdf.startsWith('JVBERi0')||!/^[a-zA-Z0-9+/]+={0,2}$/.test(pdf)))return 400
  const file=invoice&&createHash('sha256').update(document+'|'+revision+'|'+pdf).digest('hex')
  const base=root(owner)
- for(let i=0;i<5;i++){
-  const prev=await index(storage,owner)
-  if(prev?.data.retired)return 410
-  const entries=prev?.data.entries||{}
-  const old=entries[document]
-  if(old&&(old.id!==id||old.revision>revision))return 409
-  if(old?.revision===revision)return old.file===file&&JSON.stringify(old.invoice)===JSON.stringify(invoice)?200:409
-  if(file){
-   const path=base+file+'.json'
-   try{await put(storage,path,{pdf},null)}
-   catch(error){if((await read(storage,path))?.data.pdf!==pdf)throw error}
+ // Immutable per document, revision and PDF. A previous attempt can have
+ // committed this file even when the conditional index write failed.
+ let staged=false,step='index-read'
+ try{
+  for(let i=0;i<5;i++){
+   step='index-read'
+   const prev=await index(storage,owner)
+   if(prev?.data.retired)return 410
+   const entries=prev?.data.entries||{}
+   const old=entries[document]
+   if(old&&(old.id!==id||old.revision>revision))return 409
+   if(old?.revision===revision)return old.file===file&&JSON.stringify(old.invoice)===JSON.stringify(invoice)?200:409
+   if(file&&!staged){
+    const path=base+file+'.json'
+    step='pdf-read'
+    const prior=await read(storage,path)
+    if(prior){
+     if(prior.data.pdf!==pdf)throw Error('Invoice file conflict')
+    }else{
+     step='pdf-write'
+     try{await put(storage,path,{pdf},null)}
+     catch(error){if((await read(storage,path))?.data.pdf!==pdf)throw error}
+    }
+    staged=true
+   }
+   const next={...entries,[document]:{id,revision,invoice,file}}
+   step='index-write'
+   try{await put(storage,base+'index.json',{entries:next},prev?.etag)}
+   catch(error){
+    if(i===4)throw error
+    // Keep the original file and retry only the conditional index update.
+    await new Promise(resolve=>setTimeout(resolve,25*(i+1)))
+    continue
+   }
+   step='previous-file-cleanup'
+   if(old?.file)await discard(storage,owner,old.file)
+   return 200
   }
-  const next={...entries,[document]:{id,revision,invoice,file}}
-  try{await put(storage,base+'index.json',{entries:next},prev?.etag)}
-  catch(e){if(i===4)throw e;continue}
-  if(old?.file)await discard(storage,owner,old.file)
-  return 200
+  throw Error('Invoice busy')
+ }catch(error){
+  // Never log a path, customer, document, payload or SDK error message.
+  console.error('Invoice synchronization failed',step)
+  throw error
  }
- throw Error('Invoice busy')
 }
 export async function invoicePage(storage,owner,offset,document){
  const prev=await index(storage,owner)
