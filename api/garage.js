@@ -1,6 +1,7 @@
+import {livePush} from '../shared/garage-push.js'
 import {privateStore,getSecret} from '../shared/garage-store.js'
 import {reviewRoute,reviewConfig,reviewService} from '../shared/review.js'
-import {customerUpdates,customerHistory,eraseCustomerHistory} from './workshop.js'
+import {customerInvoices,customerUpdates,customerHistory,eraseCustomerHistory} from './workshop.js'
 import {activeGarage,createGarageHandler} from '../shared/garage.js'
 
 const store=privateStore('moje-garaz/v1/'+(process.env.VERCEL_ENV==='production'?'live':'preview'))
@@ -35,7 +36,7 @@ async function setup(key){
   })
   if(!response.ok||!(await response.json()).id)throw new Error('Mail not accepted')
  }
- return createGarageHandler({store,secret,sendCode,follow:customerUpdates,history:customerHistory,eraseHistory:eraseCustomerHistory})
+ return createGarageHandler({store,secret,sendCode,push:livePush,invoices:customerInvoices,follow:customerUpdates,history:customerHistory,eraseHistory:eraseCustomerHistory})
 }
 
 let ready
