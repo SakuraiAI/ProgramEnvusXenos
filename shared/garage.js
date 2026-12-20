@@ -76,7 +76,7 @@ export async function activeGarage(req,store,now=Date.now,review=false){
 export const accountKey=(secret,email)=>createHmac('sha256',secret).update(JSON.stringify(['email',email])).digest('hex')
 export const reviewAddress=value=>typeof value==='string' && value.trim().toLowerCase().endsWith('@review.invalid')
 
-export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory,review=null}) {
+export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory,push,invoices,review=null}) {
  if(!secret || secret.length<32)throw new Error('Missing garage secret')
  // Reserved addresses cannot register with the customer service, even when review is disabled.
  const allowedEmail=email=>review?email===review.email:!reviewAddress(email)
@@ -87,7 +87,10 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
  // A pending marker has no email, login sessions or usable credentials.
  async function finishRemoval(path,snapshot){
   if(!snapshot?.value.retiring)return
-  if(!review)await eraseHistory(snapshot.value.retiring)
+  if(!review){
+   await eraseHistory(snapshot.value.retiring)
+   await push?.retire(snapshot.value.retiring)
+  }
   await store.remove(path,snapshot.etag)
  }
  return async function handler(req,res) {
@@ -166,6 +169,48 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     await finishRemoval(session.path,await store.read(session.path))
     res.setHeader('Set-Cookie',sessionCookie(''))
     return ok({deleted:true,user:null})
+   }
+   if(data.action==='notifications'&&push&&!review){
+    if(!session||!data.account)return fail(401,'Přihlaste se znovu.')
+    const who=await currentUser(req)
+    if(!who||who.email!==data.account||who.profileId!==data.profileId)return fail(401,'Přihlaste se znovu.')
+    if(!['enable','disable','refresh','state'].includes(data.mode)||
+       Object.keys(data).some(k=>!['action','account','profileId','mode','token'].includes(k)))return fail(400,invalid)
+    const active=s=>s.expires>now()&&equal(s.digest,session.digest)
+    const current=(await store.read(session.path))?.value?.sessions?.find(active)
+    if(!current)return fail(401,'Přihlaste se znovu.')
+    if(data.mode==='state')return ok({enabled:!!current.push,available:push.enabled})
+    const turningOff=data.mode==='disable'
+    if(!turningOff&&(!push.enabled||typeof data.token!=='string'||!/^(?:[a-f0-9]{2}){16,128}$/.test(data.token)))return fail(400,'Oznámení zatím nelze zapnout.')
+    if(data.mode==='refresh'&&!current.push)return ok({enabled:false})
+    const binding=turningOff?null:await push.bind(who.owner,session.path,data.token,current.expires)
+    const saved=await update(store,session.path,account=>{
+     if(!account||account.id!==who.profileId||!account.sessions?.some(active))return {result:false}
+     const sessions=account.sessions.map(({push:old,...rest})=>{
+      if(!active(rest))return old?{...rest,push:old}:rest
+      return binding?{...rest,push:binding}:rest
+     })
+     if(account.sessions.find(active)?.push?.lease!==current.push?.lease)return {result:false}
+     return {next:{...account,sessions},result:true}
+    })
+    return saved?ok({enabled:!!binding}):fail(409,'Stav oznámení se mezitím změnil.')
+   }
+   if((data.action==='invoices'||data.action==='invoicePdf')&&(invoices||review)){
+    const who=await currentUser(req)
+    if(!who||who.email!==data.account||who.profileId!==data.profileId)return fail(401,'Přihlaste se znovu.')
+    if(data.action==='invoicePdf'){
+     if(review||typeof data.document!=='string'||!/^[a-f0-9-]{36}$/.test(data.document))return fail(404,'Doklad není dostupný.')
+     const result=await invoices(who.owner,0,data.document)
+     if(!result)return fail(404,'Doklad není dostupný.')
+     if((await currentUser(req))?.profileId!==who.profileId)return fail(401,'Přihlaste se znovu.')
+     return ok(result)
+    }
+    if(Object.keys(data).some(k=>!['action','account','profileId','cursor'].includes(k))||
+       (data.cursor!=null&&(typeof data.cursor!=='string'||!/^\d{1,8}$/.test(data.cursor))))return fail(400,invalid)
+    if(review)return ok({items:[],next:null})
+    const page=await invoices(who.owner,Number(data.cursor||0))
+    if((await currentUser(req))?.profileId!==who.profileId)return fail(401,'Přihlaste se znovu.')
+    return ok(page)
    }
    if(data.action==='history'&&(history||review)){
     const who=await currentUser(req)
