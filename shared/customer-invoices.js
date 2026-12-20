@@ -8,7 +8,11 @@ const root=owner=>{
 }
 const opts=()=>({access:'private',abortSignal:AbortSignal.timeout(6000)})
 async function read(storage,path){
- const data=await storage.get(path,{...opts(),useCache:false})
+ // Only the mutable index needs a validator for a later conditional write.
+ // A compressed response may carry a different, weak representation tag.
+ const mutable=path.endsWith('/index.json')
+ const data=await storage.get(path,{...opts(),useCache:false,
+  ...(mutable?{headers:{'accept-encoding':'identity'}}:{})})
  if(!data)return null
  if(data.statusCode!==200||!data.blob?.etag)throw Error('Invoice unavailable')
  return {data:await new Response(data.stream).json(),etag:data.blob.etag}
@@ -45,11 +49,12 @@ export async function publishInvoice(storage,owner,event){
  const base=root(owner)
  // Immutable per document, revision and PDF. A previous attempt can have
  // committed this file even when the conditional index write failed.
- let staged=false,step='index-read'
+ let staged=false,step='index-read',validator='none'
  try{
   for(let i=0;i<5;i++){
    step='index-read'
    const prev=await index(storage,owner)
+   validator=!prev?'new':prev.etag.startsWith('W/')?'weak':'standard'
    if(prev?.data.retired)return 410
    const entries=prev?.data.entries||{}
    const old=entries[document]
@@ -84,7 +89,9 @@ export async function publishInvoice(storage,owner,event){
   throw Error('Invoice busy')
  }catch(error){
   // Never log a path, customer, document, payload or SDK error message.
-  console.error('Invoice synchronization failed',step)
+  const reason=['BlobPreconditionFailedError','BlobRequestAbortedError','BlobServiceNotAvailable','BlobAccessError','AbortError','TimeoutError'].find(
+   name=>error?.name===name||error?.constructor?.name===name)
+  console.error('Invoice synchronization failed',step,validator,reason||'storage')
   throw error
  }
 }

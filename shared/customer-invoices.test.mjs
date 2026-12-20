@@ -71,3 +71,23 @@ test('lost confirmation and repeated upload never duplicate the invoice',async()
  assert.equal((await invoicePage(store,owner,0)).items.length,1)
  assert.equal(store.files,1)
 })
+test('larger index keeps the original validator for a conditional write',async()=>{
+ const store=fixture(),doc=randomUUID()
+ const get=store.get
+ store.get=async(path,options)=>{
+  const result=await get(path,options)
+  if(result && path.endsWith('/index.json') && result.stream.length>1024 &&
+     options.headers?.['accept-encoding']!=='identity'){
+   result.blob.etag='W/"compressed-response"'
+  }
+  return result
+ }
+ for(const key of [doc,randomUUID(),randomUUID()]){
+  assert.equal(await publishInvoice(store,owner,payment(key)),200)
+ }
+ assert.equal(await publishInvoice(store,owner,payment(doc,true)),200)
+ const rows=(await invoicePage(store,owner,0)).items
+ assert.equal(rows.length,3)
+ assert.equal(rows.filter(row=>row.balance===0).length,1)
+ assert.equal(rows.find(row=>row.document===doc).balance,0)
+})
