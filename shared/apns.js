@@ -7,7 +7,9 @@ const messages={
  working:'Na opravě vašeho vozu se pracuje.',
  parts:'Oprava čeká na náhradní díly.',
  ready:'Váš vůz je připraven k převzetí.',
- handed:'Vůz byl předán.',
+ handed:'Vůz byl předán. Děkujeme, že jste využili naše služby. Rádi vás zase uvidíme!',
+ advancePaid:'Zálohu jsme přijali. Děkujeme za platbu.',
+ invoicePaid:'Děkujeme za platbu. Vaše faktura je uhrazená.',
  cancelled:'Zakázka byla zrušena.'
 }
 

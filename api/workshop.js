@@ -273,7 +273,7 @@ export function workshop(storage,key,push=livePush) {
     if(!link||link.retired||!validOwner(link.owner))return fail(404)
     const index=await loadIndex(storage,link.owner)
     if(!index.items.some(it=>it.id===data.event.id))return fail(404)
-    const status=await publishInvoice(storage,link.owner,data.event)
+    const status=await publishInvoice(storage,link.owner,data.event,push)
     return status===200?ok({revision:data.event.revision}):fail(status)
    }
    if(data.action==='restore'){

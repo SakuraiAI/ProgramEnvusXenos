@@ -1,6 +1,6 @@
 // Only the authenticated workshop uploads. The account comes from an existing
 // workshop link. No client-supplied path, e-mail, plate or name resolves ownership.
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const root=owner=>{
  if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing invoice owner')
@@ -40,7 +40,65 @@ async function discard(storage,owner,name){
  if(!/^[a-f0-9]{64}$/.test(name))throw Error('Invalid invoice file')
  await storage.del([root(owner)+name+'.json'],{abortSignal:AbortSignal.timeout(6000)})
 }
-export async function publishInvoice(storage,owner,event){
+// A receipt is internal to one document. The index never exposes it to the app.
+// Keep the decision across edits, revocation and re-sharing. A zero balance due
+// solely to an advance deduction is not another receipt of money.
+async function paymentReceipt(old,invoice,owner,push){
+ if(old?.receipt||old?.invoice?.balance===0){
+  if(invoice?.balance===0&&Array.isArray(old.receipt))return old.receipt
+  return true
+ }
+ if(invoice?.balance!==0||!invoice.paid)return
+ if(!push?.enabled)return true
+ try{
+  const leases=(await push.recipients(owner)).map(r=>r.lease)
+  return leases.length?leases:true
+ }catch{
+  console.error('Payment notification recipients unavailable')
+  return true
+ }
+}
+
+// The balance and the pending device leases are committed together. Claim the
+// notice conditionally before contacting Apple, even on a lost write response.
+// The provider rechecks the owner and live device sessions on every attempt.
+async function notifyPayment(storage,owner,document,revision,push){
+ if(!push?.enabled)return
+ try{
+  for(let i=0;i<5;i++){
+   const current=await index(storage,owner)
+   const entries=current?.data.entries
+   const row=entries?.[document]
+   if(!row||row.revision!==revision||row.invoice?.balance!==0||!row.invoice.paid||!Array.isArray(row.receipt))return
+   let leases=row.receipt
+   const claim=randomUUID()
+   const claimed={...entries,[document]:{...row,receipt:claim}}
+   try{await put(storage,root(owner)+'index.json',{entries:claimed},current.etag)}
+   catch(error){
+    // If the write succeeded but the response was lost, only the request
+    // whose claim is stored may dispatch the alert.
+    const saved=(await index(storage,owner))?.data.entries?.[document]
+    if(saved?.receipt!==claim){
+     if(i===4)throw error
+     continue
+    }
+   }
+   const stage=row.invoice.type==='Zálohová'?'advancePaid':'invoicePaid'
+   const alert={id:'paid-'+document,stage}
+   // Never replay an ambiguous delivery. Only explicitly rejected devices
+   // get one more attempt. An unavailable phone must not block accounting.
+   leases=await push.deliver(owner,alert,leases)
+   if(leases.length){
+    await new Promise(resolve=>setTimeout(resolve,300))
+    const latest=(await index(storage,owner))?.data.entries?.[document]
+    if(latest?.revision!==revision)return
+    if((await push.deliver(owner,alert,leases)).length)console.error('Payment notification unavailable')
+   }
+   return
+  }
+ }catch{console.error('Payment notification unconfirmed')}
+}
+export async function publishInvoice(storage,owner,event,push){
  const {document,revision,invoice,pdf,id}=event
  if(!uuid.test(document)||!uuid.test(id)||!Number.isSafeInteger(revision)||revision<1||
     Object.keys(event).some(k=>!['document','revision','invoice','pdf','id'].includes(k)))return 400
@@ -59,7 +117,11 @@ export async function publishInvoice(storage,owner,event){
    const entries=prev?.data.entries||{}
    const old=entries[document]
    if(old&&(old.id!==id||old.revision>revision))return 409
-   if(old?.revision===revision)return old.file===file&&JSON.stringify(old.invoice)===JSON.stringify(invoice)?200:409
+   if(old?.revision===revision){
+    if(old.file!==file||JSON.stringify(old.invoice)!==JSON.stringify(invoice))return 409
+    if(Array.isArray(old.receipt))await notifyPayment(storage,owner,document,revision,push)
+    return 200
+   }
    if(file&&!staged){
     const path=base+file+'.json'
     step='pdf-read'
@@ -73,7 +135,8 @@ export async function publishInvoice(storage,owner,event){
     }
     staged=true
    }
-   const next={...entries,[document]:{id,revision,invoice,file}}
+   const receipt=await paymentReceipt(old,invoice,owner,push)
+   const next={...entries,[document]:{id,revision,invoice,file,receipt}}
    step='index-write'
    try{await put(storage,base+'index.json',{entries:next},prev?.etag)}
    catch(error){
@@ -82,6 +145,7 @@ export async function publishInvoice(storage,owner,event){
     await new Promise(resolve=>setTimeout(resolve,25*(i+1)))
     continue
    }
+   if(Array.isArray(receipt))await notifyPayment(storage,owner,document,revision,push)
    step='previous-file-cleanup'
    if(old?.file)await discard(storage,owner,old.file)
    return 200
