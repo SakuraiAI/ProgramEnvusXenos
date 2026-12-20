@@ -36,13 +36,14 @@ export async function enqueueInquiry(receipt,fields,storage=store,owner=null) {
   const prior=await storage.get(file(id),{access:'private',useCache:false,abortSignal:timeout()})
   if(prior?.statusCode!==200)throw error
   const previous=await new Response(prior.stream).json()
-  if(previous.linked!==item.linked||JSON.stringify(previous.fields)!==JSON.stringify(fields))throw error
+  if(previous.id!==id||previous.version!==item.version||previous.linked!==item.linked||JSON.stringify(previous.fields)!==JSON.stringify(fields))throw error
+  item.receivedAt=previous.receivedAt
  }
  if(owner){
   // If temporary storage fails, the workshop acknowledgement retries before removing the envelope.
   try{await rememberEnvelope(storage,owner,item)}catch{console.error('History awaiting workshop acknowledgement')}
-  return id
  }
+ return id
 }
 
 // Status survives removal of the delivery envelope. Store no phone, email or job details here.
