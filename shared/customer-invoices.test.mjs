@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {notification} from './apns.js'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {publishInvoice,invoicePage} from './customer-invoices.js'
@@ -90,4 +91,125 @@ test('larger index keeps the original validator for a conditional write',async()
  assert.equal(rows.length,3)
  assert.equal(rows.filter(row=>row.balance===0).length,1)
  assert.equal(rows.find(row=>row.document===doc).balance,0)
+})
+
+function device(){
+ const seen=[]
+ return {
+  enabled:true,seen,
+  async recipients(account){
+   assert.equal(account,owner)
+   return [{lease:'phone-1'}]
+  },
+  async deliver(account,event,leases){
+   seen.push({account,event,leases})
+   return []
+  }
+ }
+}
+test('handover thanks the customer once in the handover message, never when ready or cancelled',()=>{
+ assert.equal(notification('ready').aps.alert.body,'Váš vůz je připraven k převzetí.')
+ assert.equal(notification('handed').aps.alert.body,'Vůz byl předán. Děkujeme, že jste využili naše služby. Rádi vás zase uvidíme!')
+ assert.doesNotMatch(notification('cancelled').aps.alert.body,/Děkujeme/)
+ assert.equal(notification('unknown'),null)
+})
+test('only full payment produces a generic receipt, independent of job status and other invoices',async()=>{
+ const store=fixture(),push=device()
+ for(const [type,stage] of [['Zálohová','advancePaid'],['Konečná','invoicePaid'],['Běžná','invoicePaid']]){
+  const doc=randomUUID(),due=payment(doc),paid=payment(doc,true)
+  for(const row of [due,paid]){
+   row.invoice.type=type
+   if(type!=='Konečná'){row.invoice.deducted=0;row.invoice.total=700000}
+   if(type==='Běžná')row.invoice.area='Pneuservis'
+  }
+  const count=push.seen.length
+  assert.equal(await publishInvoice(store,owner,due,push),200)
+  const part=structuredClone(paid)
+  Object.assign(part.invoice,{paid:200000,balance:500000})
+  assert.equal(await publishInvoice(store,owner,part,push),200)
+  assert.equal(push.seen.length,count)
+  paid.revision=3
+  const send=()=>publishInvoice(store,owner,paid,push)
+  assert.deepEqual(await Promise.all([send(),send()]),[200,200])
+  assert.equal(await send(),200)
+  assert.equal(await publishInvoice(store,owner,{...paid,revision:4},push),200)
+  assert.equal(push.seen.length,count+1)
+  const msg=push.seen.at(-1)
+  assert.equal(msg.account,owner)
+  assert.deepEqual(msg.leases,['phone-1'])
+  assert.equal(msg.event.stage,stage)
+  assert.notEqual(msg.event.id,id)
+  assert.deepEqual(Object.keys(msg.event).sort(),['id','stage'])
+  assert.match(notification(stage).aps.alert.body,/Děkujeme/)
+  assert.doesNotMatch(JSON.stringify(notification(stage)),/TEST|Kč|\d/)
+  assert.equal((await invoicePage(store,owner,0)).items.some(row=>Object.hasOwn(row,'receipt')),false)
+ }
+ assert.equal(new Set(push.seen.map(x=>x.event.id)).size,3)
+})
+test('missing index confirmation recovers once, even if the PDF was already stored',async()=>{
+ const store=fixture(),doc=randomUUID(),push=device()
+ await publishInvoice(store,owner,payment(doc),push)
+ const send=()=>publishInvoice(store,owner,payment(doc,true),push)
+ store.stall=true
+ await assert.rejects(send())
+ assert.equal(push.seen.length,0)
+ store.stall=false; store.lost=true
+ assert.equal(await send(),200)
+ assert.equal(await send(),200)
+ assert.equal(push.seen.length,1)
+ assert.equal((await invoicePage(store,owner,0)).items[0].balance,0)
+})
+test('no alert after opt-out, revocation, resharing, or a full deduction without a new payment',async()=>{
+ const store=fixture(),push=device(),doc=randomUUID(),other=randomUUID()
+ const paid=payment(doc,true)
+ push.enabled=false
+ await publishInvoice(store,owner,paid,push)
+ push.enabled=true
+ await publishInvoice(store,owner,{id,document:doc,revision:3,pdf:null,invoice:null},push)
+ await publishInvoice(store,owner,{...paid,revision:4},push)
+ const covered=payment(other)
+ Object.assign(covered.invoice,{balance:0,deducted:covered.invoice.total})
+ await publishInvoice(store,owner,covered,push)
+ assert.equal(push.seen.length,0)
+})
+test('only explicit rejections are retried, errors never roll back a settled document',async()=>{
+ const store=fixture(),push=device(),calls=[]
+ push.recipients=async()=>[{lease:'one'},{lease:'two'}]
+ push.deliver=async(account,e,leases)=>{
+  calls.push(leases)
+  if(calls.length===1)return ['two']
+  throw Error('unknown outcome')
+ }
+ const doc=payment(randomUUID(),true)
+ assert.equal(await publishInvoice(store,owner,doc,push),200)
+ assert.equal(await publishInvoice(store,owner,doc,push),200)
+ assert.deepEqual(calls,[['one','two'],['two']])
+ assert.equal((await invoicePage(store,owner,0)).items[0].balance,0)
+})
+test('a lost claim response is recovered only by its original sender',async()=>{
+ const store=fixture(),push=device(),paid=payment(randomUUID(),true)
+ const write=store.put
+ let missing=false
+ store.put=async(path,body,options)=>{
+  await write(path,body,options)
+  const entry=JSON.parse(body).entries?.[paid.document]
+  if(typeof entry?.receipt==='string'&&!missing){missing=true;throw Error('response lost')}
+ }
+ assert.equal(await publishInvoice(store,owner,paid,push),200)
+ assert.equal(missing,true)
+ assert.equal(await publishInvoice(store,owner,paid,push),200)
+ assert.equal(push.seen.length,1)
+})
+test('an existing fully paid invoice from before notifications remains silent',async()=>{
+ const store=fixture(),push=device(),paid=payment(randomUUID(),true)
+ const write=store.put
+ store.put=async(path,body,options)=>{
+  const data=JSON.parse(body)
+  if(data.entries)delete data.entries[paid.document].receipt
+  return write(path,JSON.stringify(data),options)
+ }
+ await publishInvoice(store,owner,paid)
+ store.put=write
+ assert.equal(await publishInvoice(store,owner,{...paid,revision:3},push),200)
+ assert.equal(push.seen.length,0)
 })
