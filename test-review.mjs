@@ -125,6 +125,57 @@ test('Repeated sign-in and expiry, one car, one job, verified follow, logout',as
  const again=await login()
  assert.deepEqual((await call(garage,history,again.cookie)).data.items,[car])
 })
+test('Review invoice and notification preference stay isolated to the sample account and session',async()=>{
+ advance(3601)
+ const first=await login()
+ const auth={account:email,profileId:first.data.profileId}
+ const list={...auth,action:'invoices',cursor:null}
+ const {items,next}=(await call(garage,list,first.cookie)).data
+ assert.equal(next,null)
+ assert.equal(items.length,1)
+ const [demo]=items
+ assert.equal(demo.code,'DEMO-001')
+ assert.equal(demo.total,85000)
+ assert.equal(demo.paid,demo.total)
+ assert.equal(demo.balance,0)
+ assert.equal(demo.deducted,0)
+ assert.equal(demo.method,'Hotově')
+ assert.equal(demo.vehicle,'Škoda Octavia · DEMO')
+ assert.deepEqual((await call(garage,{...list,cursor:'1'},first.cookie)).data.items,[])
+ const file={...auth,action:'invoicePdf',document:demo.document}
+ const sample=(await call(garage,file,first.cookie)).data
+ assert.equal(sample.document,demo.document)
+ const bytes=Buffer.from(sample.pdf,'base64')
+ assert.ok(bytes.length>1000&&sample.pdf.length<1200000)
+ assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
+ assert.equal((await call(garage,{...file,document:randomUUID()},first.cookie)).status,404)
+ const state={...auth,action:'notifications',mode:'state'}
+ for(const input of [list,file,state]){
+  assert.equal((await call(garage,input)).status,401)
+  assert.equal((await call(garage,{...input,profileId:randomUUID()},first.cookie)).status,401)
+  assert.equal((await call(garage,{...input,account:'guest@example.test'},first.cookie)).status,401)
+ }
+ const token=randomBytes(32).toString('hex')
+ const toggle=async(mode,extra={})=>call(garage,{...state,mode,...extra},first.cookie)
+ assert.deepEqual((await toggle('state')).data,{ok:true,available:true,enabled:false})
+ assert.equal((await toggle('enable')).status,400)
+ assert.equal((await toggle('refresh',{token})).data.enabled,false)
+ assert.equal((await toggle('enable',{token})).data.enabled,true)
+ assert.equal((await toggle('refresh',{token})).data.enabled,true)
+ assert.equal((await toggle('state')).data.enabled,true)
+ assert.ok(!JSON.stringify([...records.values()]).includes(token))
+ advance(61)
+ const second=await login()
+ assert.equal((await call(garage,state,second.cookie)).data.enabled,false)
+ assert.equal((await call(garage,file,second.cookie)).data.document,demo.document)
+ assert.equal((await toggle('disable')).data.enabled,false)
+ assert.equal((await toggle('state')).data.enabled,false)
+ await call(garage,{action:'logout'},first.cookie)
+ assert.equal((await call(garage,file,first.cookie)).status,401)
+ assert.equal((await toggle('state')).status,401)
+ assert.ok(writes.every(path=>path.startsWith('moje-garaz/review/v1/'+id+'/')&&!path.includes('/push-')))
+ assert.equal(outbound,0)
+})
 test('Test submissions never go to live email, workshop, or receipt delivery. Retries are deduplicated',async()=>{
  advance(61)
  const {cookie}=await login()
@@ -147,6 +198,9 @@ test('Account deletion uses a fresh code, clears all sessions and the new accoun
  advance(3601)
  const first=await login()
  const original=(await call(garage,history,first.cookie)).data.items.at(-1)
+ const firstAuth={account:email,profileId:first.data.profileId}
+ const oldDoc=(await call(garage,{...firstAuth,action:'invoices'},first.cookie)).data.items[0].document
+ await call(garage,{...firstAuth,action:'notifications',mode:'enable',token:randomBytes(32).toString('hex')},first.cookie)
  advance(61)
  const {cookie}=await login()
  const begin=await call(garage,{action:'deleteStart',account:email},cookie)
@@ -162,6 +216,9 @@ test('Account deletion uses a fresh code, clears all sessions and the new accoun
  const items=(await call(garage,history,after.cookie)).data.items
  assert.equal(items.length,1)
  assert.notEqual(items[0].id,original.id)
+ const fresh={account:email,profileId:after.data.profileId}
+ assert.equal((await call(garage,{...fresh,action:'invoicePdf',document:oldDoc},after.cookie)).status,404)
+ assert.equal((await call(garage,{...fresh,action:'notifications',mode:'state'},after.cookie)).data.enabled,false)
 })
 test('Turning the test environment off or rotating credentials cuts access even with a valid test session',async()=>{
  advance(3601)
@@ -192,16 +249,29 @@ if(process.env.REVIEW_UI_HTML) test('Packaged iPhone UI: new code, sign-in, exam
  const {createRequire}=await import('node:module')
  const {JSDOM}=createRequire(process.env.REVIEW_UI_PACKAGE)('jsdom')
  const ui=readFileSync(process.env.REVIEW_UI_HTML,'utf8')
- let cookie='',pending=[],errors=[]
+ let cookie='',pending=[],errors=[],pdfs=0
  advance(3601)
  async function deliver(w,{route,body,id}){
+  if(route==='clearAlerts'&&!id)return
+  if(route==='device'){
+   assert.ok(['opened','token'].includes(body.mode))
+   w.garageReply(id,200,{ok:true,...(body.mode==='token'?{token:randomBytes(32).toString('hex')}:{})})
+   return
+  }
   assert.ok(['garage','inquiry'].includes(route))
   const response=await call(route==='garage'?garage:inquiry,body??undefined,cookie)
   if(response.cookie)cookie=response.cookie
+  if(body?.action==='invoicePdf'){
+   assert.equal(response.data.document,body.document)
+   assert.ok(response.data.pdf.startsWith('JVBERi0'))
+   pdfs++
+   w.garageReply(id,200,{ok:true})
+   return
+  }
   w.garageReply(id,response.status,response.data)
  }
  const dom=new JSDOM(ui,{url:'https://test.invalid/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
-  w.TextEncoder=TextEncoder;w.scrollTo=()=>{}
+  w.TextEncoder=TextEncoder;w.scrollTo=()=>{};w.pgexNativeAlerts=true
   w.webkit={messageHandlers:{garage:{postMessage:raw=>{
    pending.push(Promise.resolve().then(()=>deliver(w,JSON.parse(raw))).catch(e=>errors.push(e)))
   }}}}
@@ -240,6 +310,10 @@ if(process.env.REVIEW_UI_HTML) test('Packaged iPhone UI: new code, sign-in, exam
   await signIn()
   await tap('Historie');await wait(()=>visible('Probíhá oprava'))
   await tap('Dokumenty');await wait(()=>visible('Souhrn poptávky'))
+  await tap('Moje faktury')
+  await wait(()=>visible('DEMO-001')&&visible('Uhrazeno'))
+  await tap('Otevřít PDF');await wait(()=>pdfs===1)
+  await tap('Zpět');await wait(()=>visible('Souhrn poptávky'))
   d.querySelector('button.item').click()
   await wait(()=>visible('Potvrzený termín')&&visible('Sdílet souhrn'))
   await tap('Zpět');await tap('Poptat servis')
@@ -248,7 +322,9 @@ if(process.env.REVIEW_UI_HTML) test('Packaged iPhone UI: new code, sign-in, exam
   await tap('Zkontrolovat poptávku');await tap('Odeslat do servisu')
   await wait(()=>visible('Poptávka odeslána'))
   await tap('Zobrazit poptávky');await wait(()=>visible('Výměna oleje'))
-  await tap('Můj účet');await tap('Odhlásit se')
+  await tap('Můj účet');await tap('Zapnout oznámení')
+  await tap('Vypnout oznámení');await wait(()=>visible('Zapnout oznámení'))
+  await tap('Odhlásit se')
   await wait(()=>visible('Přihlášení'));assert.equal(w.localStorage.length,0)
   advance(601)
   await signIn()

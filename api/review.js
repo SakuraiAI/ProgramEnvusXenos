@@ -29,7 +29,7 @@ export default async function inbox(req,res){
  res.setHeader('Content-Type','text/html; charset=utf-8')
  const show=(status,html)=>res.status(status).send(page(html))
  if(req.headers.host!==host||!reviewConfig())return res.status(404).send('Not found')
- if(req.method==='GET')return show(200,`<p>First request a code in the app. Open this inbox with the credentials in App Review Information. Only the test account is supported.</p>${form}`)
+ if(req.method==='GET')return show(200,`<p>First request a code in the app. Open this inbox with the credentials in App Review Information. Only the test account is supported.</p><p>Documents includes a fictional paid invoice. The repair notification switch is simulated for this session. No repair alerts are delivered in this test account.</p>${form}`)
  if(req.method!=='POST')return show(405,'<p>Method not allowed.</p>')
  if(req.headers.origin!=='https://'+host||
   !/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type']||'')||

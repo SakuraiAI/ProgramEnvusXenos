@@ -1,4 +1,7 @@
 {
+  "functions": {
+    "api/garage.js": { "includeFiles": "shared/review-invoice.pdf" }
+  },
   "redirects": [
     {
       "source": "/novinky/ukonceni-verejneho-provozu-pgex-ai",

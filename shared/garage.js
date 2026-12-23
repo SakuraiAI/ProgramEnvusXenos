@@ -78,6 +78,11 @@ export const reviewAddress=value=>typeof value==='string' && value.trim().toLowe
 
 export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory,push,invoices,review=null}) {
  if(!secret || secret.length<32)throw new Error('Missing garage secret')
+ // The review tenant can use only its own sample document and session switch.
+ if(review){
+  push=review.push
+  invoices=review.invoices
+ }
  // Reserved addresses cannot register with the customer service, even when review is disabled.
  const allowedEmail=email=>review?email===review.email:!reviewAddress(email)
  const newCode=(purpose,ticket)=>review?review.codeFor(purpose,ticket):String(randomInt(1000000)).padStart(6,'0')
@@ -170,7 +175,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     res.setHeader('Set-Cookie',sessionCookie(''))
     return ok({deleted:true,user:null})
    }
-   if(data.action==='notifications'&&push&&!review){
+   if(data.action==='notifications'&&push){
     if(!session||!data.account)return fail(401,'Přihlaste se znovu.')
     const who=await currentUser(req)
     if(!who||who.email!==data.account||who.profileId!==data.profileId)return fail(401,'Přihlaste se znovu.')
@@ -195,11 +200,11 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     })
     return saved?ok({enabled:!!binding}):fail(409,'Stav oznámení se mezitím změnil.')
    }
-   if((data.action==='invoices'||data.action==='invoicePdf')&&(invoices||review)){
+   if((data.action==='invoices'||data.action==='invoicePdf')&&invoices){
     const who=await currentUser(req)
     if(!who||who.email!==data.account||who.profileId!==data.profileId)return fail(401,'Přihlaste se znovu.')
     if(data.action==='invoicePdf'){
-     if(review||typeof data.document!=='string'||!/^[a-f0-9-]{36}$/.test(data.document))return fail(404,'Doklad není dostupný.')
+     if(typeof data.document!=='string'||!/^[a-f0-9-]{36}$/.test(data.document))return fail(404,'Doklad není dostupný.')
      const result=await invoices(who.owner,0,data.document)
      if(!result)return fail(404,'Doklad není dostupný.')
      if((await currentUser(req))?.profileId!==who.profileId)return fail(401,'Přihlaste se znovu.')
@@ -207,7 +212,6 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     }
     if(Object.keys(data).some(k=>!['action','account','profileId','cursor'].includes(k))||
        (data.cursor!=null&&(typeof data.cursor!=='string'||!/^\d{1,8}$/.test(data.cursor))))return fail(400,invalid)
-    if(review)return ok({items:[],next:null})
     const page=await invoices(who.owner,Number(data.cursor||0))
     if((await currentUser(req))?.profileId!==who.profileId)return fail(401,'Přihlaste se znovu.')
     return ok(page)
