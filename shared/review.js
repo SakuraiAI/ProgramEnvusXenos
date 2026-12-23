@@ -1,5 +1,7 @@
 // One dedicated synthetic tenant. The deployment holds the SHA-256 verifier of
 // a uniformly random 192-bit password. No account or inbox is enabled by default.
+import {readFile} from 'node:fs/promises'
+import {join} from 'node:path'
 import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {accountKey,reviewAddress,reviewSession,createGarageHandler,appendReviewItem,limitMailbox} from './garage.js'
 
@@ -44,7 +46,25 @@ export function reviewService(config,store,secret,now=Date.now){
  function updates(items,ids){
   return items.filter(row=>ids.includes(row.id)).map(({id,stage,appointment,revision})=>({id,stage,appointment,revision}))
  }
- const garage=createGarageHandler({store,secret,now,review:{email,codeFor,seed,updates}})
+ // A review session can toggle the normal switch. No device token, owner
+ // index, notification queue or connection to APNs is created for the example.
+ const push={enabled:true,bind:async()=>({lease:randomUUID()})}
+ async function invoices(owner,cursor,requested){
+  // Scope the document link to this account generation, including after deletion.
+  const key=mac('sample-document',owner).toString('hex')
+  const document=[key.slice(0,8),key.slice(8,12),'8'+key.slice(13,16),'a'+key.slice(17,20),key.slice(20,32)].join('-')
+  if(requested!==undefined){
+   if(requested!==document)return null
+   const pdf=await readFile(join(process.cwd(),'shared','review-invoice.pdf'),'base64')
+   return {document,pdf}
+  }
+  if(cursor)return {items:[],next:null}
+  const item={document,vehicle:'Škoda Octavia · DEMO',area:'Autoservis',code:'DEMO-001',
+   type:'Běžná',issued:'2026-10-12',paidOn:'2026-10-12',method:'Hotově',
+   total:85000,paid:85000,deducted:0,balance:0}
+  return {items:[item],next:null}
+ }
+ const garage=createGarageHandler({store,secret,now,review:{email,codeFor,seed,updates,push,invoices}})
  async function inquiry(req,account,fields){
   if(account!==email)return null
   return appendReviewItem(req,store,email,fields,now)
