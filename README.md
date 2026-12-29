@@ -74,3 +74,11 @@ Na `/#moje-garaz` otevřete zákaznický účet. Registrace a přihlášení ov�
 - První otevření vytvoří ve stejném soukromém úložišti náhodný serverový klíč. Uchovejte ho společně s účty, bez něj nelze dohledat účet podle e-mailu. Produkční data jsou pod `moje-garaz/v1/live/`. Náhledy mají oddělený prostor a neodesílají kódy. Nikdy nezveřejňujte obsah úložiště ani nepoužívejte proměnné s prefixem `VITE_` pro přihlašovací údaje.
 - Kód platí 10 minut a má pět pokusů. Další lze vyžádat za minutu, nejvýš pětkrát za hodinu na adresu a patnáctkrát za hodinu na IP nebo síť IPv6 /64. Limit se týká i neúspěšných pokusů. Nový kód ruší předchozí. Přihlášení platí nejvýše sedm dní, na účtu je nejvýše osm souběžných relací. Odhlášení zneplatní konkrétní relaci na serveru.
 - `npm run test:garage` testuje server s dočasným úložištěm a zachytává zprávy lokálně. Vite samotný serverové funkce nespouští. Před spuštěním pro zákazníky ověřte v produkci doručení zprávy na vlastní adresu, přihlášení po obnovení stránky a odhlášení.
+
+### Moje garáž pro Android
+
+Ve výchozím stavu je doručení přes FCM vypnuté. Na Vercelu ho zapínají pouze produkční proměnné `PGEX_FCM_ENABLED=1`, `PGEX_FCM_PROJECT_ID` a `PGEX_FCM_PROJECT_NUMBER`. K vypnutí stačí nastavit první proměnnou na 0 a nasadit změnu prostředí. Doručení přes Apple je nezávislé.
+
+Autorizace probíhá přes OIDC a Workload Identity Federation. V projektu Google Cloud se používá fond `garaz-vercel` a poskytovatel `vercel`. Vydavatele a publikum omezte na tým Vercelu, podmínku na projekt a produkční prostředí. Konkrétní produkční identitě povolte `roles/iam.workloadIdentityUser` pouze u účtu služby `garaz-push`. Účtu služby přidělte jen `cloudmessaging.messages.create` na projektu Firebase. Nepoužívají se žádné uložené soukromé klíče.
+
+Zpráva pro Android obsahuje jen signál pro opětovné načtení. Po přihlášení a zapnutí oznámení načte ověřená relace za poslední hodinu nejvýše 64 událostí. Pořadí se řídí jejich uložením. Přihlášení, instalace i platnost vazby se kontrolují při čtení. Telefon vyřadí opakované signály. Při výpadku přímého doručení pomáhá pravidelná kontrola. Před nasazením spusťte `node --test test-*.mjs shared/*.test.mjs` a `npm run build`.

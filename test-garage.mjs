@@ -1,3 +1,4 @@
+import { garagePush } from "./shared/garage-push.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGarageHandler } from "./shared/garage.js";
@@ -70,7 +71,7 @@ function fixture() {
   return verify(data.requestId, sent.code);
  }
  const accounts = () => [...rows].filter(([key]) => key.startsWith("accounts/")).map(([, row]) => row.value);
- return { call, challenge, messages, accounts, advance(seconds) { time += seconds * 1000; } };
+ return { call, challenge, messages, accounts, store, now:config.now, advance(seconds) { time += seconds * 1000; } };
 }
 
 function session(result, expected = email) {
@@ -347,4 +348,70 @@ test('failure during cleanup blocks access until recovery without recycling the 
  const fresh=await call(verify(next.data.requestId,messages.at(-1).code))
  session(fresh)
  assert.notEqual(fresh.data.profileId,old.id)
+})
+
+test('Android subscriptions stay on the authenticated session and cannot leak into APNs',async()=>{
+ const {call,challenge,accounts}=fixture()
+ const auth=await call(await challenge()), headers=session(auth)
+ const body={action:'notifications',mode:'enable',account:email,profileId:auth.data.profileId,platform:'android',token:'fcm:'+'a'.repeat(65)}
+ const push={enabled:true,supports:p=>p==='android',bind:async(o,p,token)=>({token,lease:'test'})}
+ const send=(changes={},h=headers)=>call({...body,...changes},h,{push})
+ assert.equal((await send({},{})).code,401)
+ assert.equal((await send({profileId:'wrong'})).code,401)
+ assert.equal((await send({platform:'bad'})).code,400)
+ assert.equal((await send({token:'a'.repeat(64)})).code,400)
+ assert.equal((await send({platform:undefined})).code,400)
+ assert.equal((await send()).data.enabled,true)
+ const state=(await send({mode:'state',token:undefined})).data
+ assert.equal(state.available,true)
+ assert.equal(state.enabled,true)
+ assert.equal(state.token,undefined)
+ assert.equal(accounts()[0].sessions[0].push.token,body.token)
+ assert.equal((await send({mode:'disable',token:undefined})).data.enabled,false)
+ assert.equal(accounts()[0].sessions[0].push,undefined)
+})
+
+test('Android sync collects rapid events once, for one authenticated subscription only', async()=>{
+ const {call,challenge,accounts,store,now,advance}=fixture()
+ const auth=await call(await challenge()), headers=session(auth)
+ const owner=accounts()[0].owner
+ const watch='00000000-0000-4000-8000-000000000001'
+ const token='fcm:'+'a'.repeat(65)
+ const signals=[]
+ const push=garagePush(store,null,now,async value=>{signals.push(value);return 'accepted'})
+ const send=(mode,changes={},h=headers)=>call({action:'notifications',platform:'android',profileId:auth.data.profileId,account:email,watch,mode,...changes},h,{push})
+ assert.equal((await send('events')).data.enabled,false)
+ assert.equal((await send('enable',{token})).data.enabled,true)
+ const leases=(await push.recipients(owner)).map(r=>r.lease)
+ assert.equal(leases.length,1)
+ const event={id:'private-workshop-id',stage:'ready',revision:2}
+ for(const e of [event,{id:'paid-private',stage:'invoicePaid'},{...event,revision:3,stage:'handed'},event])
+  assert.deepEqual(await push.deliver(owner,e,leases),[])
+ assert.equal(signals.length,4)
+ const {data}=await send('events')
+ assert.equal(data.enabled,true)
+ assert.deepEqual(data.events.map(e=>e.stage),['ready','invoicePaid','handed'])
+ assert.equal(new Set(data.events.map(e=>e.key)).size,3)
+ for(const e of data.events){
+  assert.deepEqual(Object.keys(e).sort(),['key','stage'])
+  assert.match(e.key,/^[a-f0-9]{32}$/)
+ }
+ assert.equal((await send('events',{token})).code,400)
+ assert.equal((await send('events',{watch:'wrong'})).code,400)
+ assert.equal((await send('events',{account:other})).code,401)
+ assert.equal((await send('events',{},{})).code,401)
+ assert.deepEqual((await send('events',{watch:watch.slice(0,-1)+'2'})).data.events,[])
+ assert.equal((await send('enable',{token})).data.enabled,true)
+ assert.deepEqual((await push.recipients(owner)).map(r=>r.lease),leases)
+ assert.equal((await send('enable',{token:'fcm:'+'b'.repeat(60)})).data.enabled,true)
+ assert.deepEqual((await send('events')).data.events,data.events)
+ await push.deliver(owner,{...event,revision:4,stage:'working'},leases)
+ assert.equal(signals.length,4)
+ advance(3601)
+ assert.deepEqual((await send('events')).data.events,[])
+ assert.equal((await send('disable')).data.enabled,false)
+ assert.equal((await send('events')).data.enabled,false)
+ assert.deepEqual(await push.recipients(owner),[])
+ await call(logout,headers,{push})
+ assert.equal((await send('events')).code,401)
 })
