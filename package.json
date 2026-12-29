@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node --input-type=module -e \"import {verifySender} from './shared/fcm.js';await verifySender()\" && vite build",
     "preview": "vite preview",
     "test:technology": "node --test scripts/test-technology.mjs",
     "test:inquiry": "node test-inquiry.mjs && node test-inquiry-features.mjs && node --test test-inquiry-queue.mjs",
@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
+    "@vercel/oidc": "3.8.10",
+    "google-auth-library": "10.9.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
