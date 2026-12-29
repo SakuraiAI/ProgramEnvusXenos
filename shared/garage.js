@@ -1,5 +1,6 @@
 import {createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto'
 import {isIP} from 'node:net'
+import {androidToken} from './fcm.js'
 import {validEmail} from './inquiry.js'
 
 const hosts = new Set(['programenvusxenos.com', 'www.programenvusxenos.com', 'program-envus-xenos.vercel.app'])
@@ -179,20 +180,41 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     if(!session||!data.account)return fail(401,'Přihlaste se znovu.')
     const who=await currentUser(req)
     if(!who||who.email!==data.account||who.profileId!==data.profileId)return fail(401,'Přihlaste se znovu.')
-    if(!['enable','disable','refresh','state'].includes(data.mode)||
-       Object.keys(data).some(k=>!['action','account','profileId','mode','token'].includes(k)))return fail(400,invalid)
+    if(!['enable','disable','refresh','state','events'].includes(data.mode)||
+       Object.keys(data).some(k=>!['action','account','profileId','mode','token','platform','watch'].includes(k)))return fail(400,invalid)
+    if(data.platform!==undefined&&data.platform!=='android')return fail(400,invalid)
+    const android=data.platform==='android'
+    if(data.watch!==undefined&&(!android||typeof data.watch!=='string'||
+       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(data.watch)))return fail(400,invalid)
+    const available=push.supports?push.supports(data.platform):(!android&&!!push.enabled)
     const active=s=>s.expires>now()&&equal(s.digest,session.digest)
     const current=(await store.read(session.path))?.value?.sessions?.find(active)
     if(!current)return fail(401,'Přihlaste se znovu.')
-    if(data.mode==='state')return ok({enabled:!!current.push,available:push.enabled})
+    if(data.mode==='events'){
+     if(!android||!data.watch||data.token!==undefined)return fail(400,invalid)
+     const events=available&&current.push?.watch===data.watch?await push.inbox(current.push):null
+     return ok({enabled:events!==null,available,events:events||[]})
+    }
+    if(data.mode==='state')return ok({enabled:!!current.push&&android===androidToken(current.push.token)&&
+      (!data.watch||data.watch===current.push.watch),available})
     const turningOff=data.mode==='disable'
-    if(!turningOff&&(!push.enabled||typeof data.token!=='string'||!/^(?:[a-f0-9]{2}){16,128}$/.test(data.token)))return fail(400,'Oznámení zatím nelze zapnout.')
+    const valid=android?androidToken(data.token):typeof data.token==='string'&&/^(?:[a-f0-9]{2}){16,128}$/.test(data.token)
+    if(!turningOff&&(!available||!valid))return fail(400,'Oznámení zatím nelze zapnout.')
+    if(current.push&&android!==androidToken(current.push.token))return fail(409,invalid)
     if(data.mode==='refresh'&&!current.push)return ok({enabled:false})
+    // Keep an active lease on app restart. Rotating it during a delivery can
+    // otherwise orphan a pending notice for this same installation.
+    if(!turningOff&&android&&data.watch&&current.push?.watch===data.watch&&
+       current.push.token===data.token&&await push.inbox(current.push)!==null)return ok({enabled:true})
     const binding=turningOff?null:await push.bind(who.owner,session.path,data.token,current.expires)
     const saved=await update(store,session.path,account=>{
      if(!account||account.id!==who.profileId||!account.sessions?.some(active))return {result:false}
      const sessions=account.sessions.map(({push:old,...rest})=>{
       if(!active(rest))return old?{...rest,push:old}:rest
+      if(binding&&android&&data.watch){
+       const events=old?.watch===data.watch?old.events:undefined
+       return {...rest,push:{...binding,watch:data.watch,...(events?{events}:{})}}
+      }
       return binding?{...rest,push:binding}:rest
      })
      if(account.sessions.find(active)?.push?.lease!==current.push?.lease)return {result:false}
