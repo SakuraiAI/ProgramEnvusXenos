@@ -1,3 +1,4 @@
+import {changeGarage,validGarage,maxSyncBytes} from './garage-sync.js'
 import {createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import {isIP} from 'node:net'
@@ -127,14 +128,33 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
    const {origin,host}=req.headers
    if(!hosts.has(host)||origin!=='https://'+host)return fail(403,'Použijte prosím web PGEX.')
    if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return fail(415,'Neplatný formát.')
-   if(Number(req.headers['content-length'])>2048)return fail(413,'Příliš dlouhý požadavek.')
+   if(Number(req.headers['content-length'])>maxSyncBytes)return fail(413,'Příliš dlouhý požadavek.')
    let data
    try{
     data=req.body
-    if(typeof data==='string')data=JSON.parse(data)
+    if(typeof data==='string'){
+     if(Buffer.byteLength(data)>maxSyncBytes)return fail(413,'Příliš dlouhý požadavek.')
+     data=JSON.parse(data)
+    }
     if(!data||typeof data!=='object'||Array.isArray(data))throw new Error()
-    if(Buffer.byteLength(JSON.stringify(data))>2048)return fail(413,'Příliš dlouhý požadavek.')
+    const limit=data.action==='sync'?maxSyncBytes:2048
+    if(Number(req.headers['content-length'])>limit||Buffer.byteLength(JSON.stringify(data))>limit)return fail(413,'Příliš dlouhý požadavek.')
    }catch{return fail(400,'Neplatný požadavek.')}
+
+   if(data.action==='sync'){
+    if(review)return fail(403,'Synchronizace není pro ukázkový účet dostupná.')
+    if(!session||!data.account||!data.profileId)return fail(401,'Přihlaste se znovu.')
+    const writing=Object.hasOwn(data,'snapshot')
+    const fields=writing?['action','account','profileId','revision','snapshot']:['action','account','profileId']
+    if(Object.keys(data).some(k=>!fields.includes(k))||writing&&(!Number.isSafeInteger(data.revision)||data.revision<0))
+     return fail(400,'Neplatný požadavek na synchronizaci.')
+    if(writing&&!validGarage(data.snapshot))return fail(422,'Zkontrolujte počet a obsah vozů, připomínek a konceptů.')
+    const result=await update(store,session.path,account=>changeGarage(account,data,a=>
+     !a.retiring&&a.id===data.profileId&&a.email===data.account&&
+     a.sessions?.some(s=>s.expires>now()&&equal(s.digest,session.digest))))
+    if(result.error)return fail(result.error,'Přihlaste se znovu.')
+    return ok(result)
+   }
 
    if(data.action==='deleteStart'||data.action==='deleteConfirm'){
     if((!review&&!eraseHistory)||!store.remove)return fail(503,unavailable)
