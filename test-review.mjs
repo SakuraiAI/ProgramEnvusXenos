@@ -8,6 +8,7 @@ import {reviewConfig} from './shared/review.js'
 
 const records=new Map()
 const writes=[]
+let simulateCompression=false
 let outbound=0
 let time=Date.UTC(2026,11,18,14,30)
 Date.now=()=>time
@@ -19,6 +20,10 @@ globalThis.fakeStorage={
  async get(path,opts){
   assert.equal(opts.access,'private')
   const row=records.get(path)
+  // A transformed representation can carry a validator that the write API rejects.
+  if(simulateCompression && row && Buffer.byteLength(row.data)>1024 &&
+     opts.headers?.['Accept-Encoding']!=='identity')
+   return {statusCode:200,stream:row.data,blob:{etag:'W/"'+row.etag+'"'}}
   return row?{statusCode:200,stream:row.data,blob:{etag:row.etag}}:null
  },
  async put(path,data,opts){
@@ -424,6 +429,36 @@ test('Sync reviewer can sign in on two clients and clean up without changing the
   assert.equal((await call(garage,read,a.cookie)).status,401)
   assert.equal((await call(inquiry,{...payload,account:address},b.cookie)).status,401)
  } finally {process.env.PGEX_APP_REVIEW_SHA256=verifier}
+ assert.equal(outbound,0)
+})
+
+test('Large review profiles retain conditional writes and can be removed with two active sessions',async()=>{
+ advance(3601)
+ const address=await workspace()
+ const a=await workspaceLogin(address)
+ advance(61)
+ const b=await workspaceLogin(address)
+ const read={action:'sync',account:address,profileId:a.data.profileId}
+ const empty=(await call(garage,read,a.cookie)).data.snapshot
+ const cars=Array.from({length:15},(_,i)=>({name:'SYNC TEST '+i,year:'2023',km:'1000'}))
+ const profile='moje-garaz/review/v1/'+id+'/accounts/'+a.cookie.split('review.')[1].split('.')[0]+'.json'
+ simulateCompression=true
+ try {
+  const write={...read,revision:0,snapshot:{...empty,cars}}
+  assert.equal((await call(garage,write,a.cookie)).data.revision,1)
+  assert.ok(Buffer.byteLength(records.get(profile).data)>1024)
+  assert.deepEqual((await call(garage,read,b.cookie)).data.snapshot.cars,cars)
+  assert.equal((await call(garage,write,b.cookie)).data.conflict,true)
+  assert.equal((await call(garage,{...read,revision:1,snapshot:empty},b.cookie)).data.revision,2)
+  assert.deepEqual((await call(garage,read,a.cookie)).data.snapshot,empty)
+  const pending=await call(garage,{action:'deleteStart',account:address},a.cookie)
+  assert.equal(pending.status,200)
+  const code=await workspaceCode(address,'Delete this test account')
+  const confirm={action:'deleteConfirm',account:address,requestId:pending.data.requestId,code}
+  assert.equal((await call(garage,confirm,a.cookie)).data.deleted,true)
+  assert.equal(records.has(profile),false)
+  for(const s of [a,b])assert.equal((await call(garage,read,s.cookie)).status,401)
+ }finally{simulateCompression=false}
  assert.equal(outbound,0)
 })
 
