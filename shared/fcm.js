@@ -28,7 +28,9 @@ function sender(env,request,createTokenSource,validate){
     !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project||'')||
     !/^[1-9][0-9]{5,19}$/.test(number||''))return null
  const access=createTokenSource('garaz-push@'+project+'.iam.gserviceaccount.com',number)
- return async function signal(token){
+ return async function signal(token,stage,nonce){
+  const probe=!validate&&stage==='probe'
+  if(probe&&(typeof nonce!=='string'||!/^[a-f0-9]{32}$/.test(nonce)))return 'invalid'
   if(!validate&&!androidToken(token))return 'invalid'
   try{
    const signal=AbortSignal.timeout(validate?16000:6000)
@@ -39,8 +41,8 @@ function sender(env,request,createTokenSource,validate){
     method:'POST',redirect:'error',signal,
     headers:{authorization:'Bearer '+bearer,'content-type':'application/json'},
     body:JSON.stringify({...(validate?{validate_only:true}:{}),message:{
-     ...(validate?{topic:'pgex-validate-only'}:{token:token.slice(4)}),data:{action:'sync'},
-     android:{priority:'high',ttl:'3600s',collapse_key:'garage-sync',restricted_package_name:'cz.pgex.garaz'}}})
+     ...(validate?{topic:'pgex-validate-only'}:{token:token.slice(4)}),data:probe?{action:'sync',probe:nonce}:{action:'sync'},
+     android:{priority:'high',ttl:probe?'60s':'3600s',collapse_key:probe?'garage-probe':'garage-sync',restricted_package_name:'cz.pgex.garaz'}}})
    })
    if(response.ok)return 'accepted'
    if(validate)return 'FCM HTTP '+response.status

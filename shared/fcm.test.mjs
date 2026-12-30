@@ -73,3 +73,83 @@ test('production validation is non-delivering and fails closed before deployment
  await assert.rejects(verifySender(env,async()=>({ok:false,status:403}),sign),/FCM HTTP 403/)
  await assert.rejects(verifySender(env,check,()=>async()=>{throw Error('never log this')}),/Authorization or connection unavailable/)
 })
+
+import {createHash} from 'node:crypto'
+import {createGarageHandler} from './garage.js'
+
+// A public request can never name a destination or supply notification text.
+async function probeFixture(){
+ const rows=new Map(),sent=[]
+ let ts=1000000,version=0
+ const store={
+  async read(k){return structuredClone(rows.get(k))},
+  async write(k,value,etag){
+   if((rows.get(k)?.etag??null)!==etag)return false
+   rows.set(k,{value,etag:String(++version)})
+   return true
+  }
+ }
+ const google=googleProvider(env,async(url,o)=>{sent.push(JSON.parse(o.body).message);return {ok:true}},sign)
+ const now=()=>ts, push=garagePush(store,null,now,google)
+ const owner='b'.repeat(64),path='accounts/'+owner,key=owner+'.'+'x'.repeat(43)
+ const email='probe@example.test',profileId='local'
+ const watch='00000000-0000-4000-8000-000000000001'
+ const expires=ts+8640000
+ const binding=await push.bind(owner,path,android,expires)
+ const sibling=await push.bind(owner,path,android+'two',expires)
+ const digest=createHash('sha256').update(key).digest('hex')
+ const account={owner,email,id:profileId,sessions:[{digest,expires,push:{...binding,watch}},
+  {digest:'f'.repeat(64),expires,push:{...sibling,watch}}]}
+ await store.write(path,account,null)
+ const body={action:'notifications',mode:'probe',platform:'android',profileId,account:email,watch,probe:'a'.repeat(32)}
+ const host='programenvusxenos.com'
+ async function send(overrides={},waitForLock=async()=>{},cookie=key){
+  const res={setHeader(){},status(code){this.code=code;return this},json(obj){this.data=obj}}
+  await createGarageHandler({secret:'s'.repeat(64),store,now,push,waitForLock})({
+    method:'POST',headers:{host,origin:'https://'+host,'content-type':'application/json',cookie:'__Host-pgex-garage='+cookie},
+    body:{...body,...overrides}
+  },res)
+  return res
+ }
+ return {send,rows,path,sent,body,expire:()=>{ts=expires},rotate:()=>push.bind(owner,path,android,expires),advance:()=>{ts+=60000}}
+}
+
+test('probe wakes just the requested installation and never adds service events',async()=>{
+ const {send,sent,body,rows,path,advance}=await probeFixture()
+ const sessions=structuredClone(rows.get(path).value.sessions)
+ const results=await Promise.all([send(),send()])
+ assert.deepEqual(results.map(r=>r.code).sort(),[200,429])
+ assert.deepEqual(results.find(r=>r.code===200).data,{ok:true,accepted:true})
+ assert.deepEqual(sent,[{token:android.slice(4),data:{action:'sync',probe:body.probe},
+  android:{priority:'high',ttl:'60s',collapse_key:'garage-probe',restricted_package_name:'cz.pgex.garaz'}}])
+ assert.deepEqual(rows.get(path).value.sessions,sessions)
+ for(let i=1;i<10;i++){advance();assert.equal((await send()).code,200)}
+ advance();assert.equal((await send()).code,429)
+})
+
+test('probe rejects foreign payloads, anonymous callers and missing or wrong watches',async()=>{
+ const {send,sent}=await probeFixture()
+ assert.equal((await send({},undefined,'')).code,401)
+ for(const patch of [{token:android},{text:'other'},{platform:'ios'},{platform:undefined},{watch:undefined},
+  {probe:'untrusted'},{probe:42},{probe:undefined},{mode:'enable',token:android},{mode:'events'}])
+  assert.equal((await send(patch)).code,400)
+ assert.equal((await send({profileId:'other'})).code,401)
+ assert.equal((await send({watch:'00000000-0000-4000-8000-000000000009'})).code,409)
+ assert.equal(sent.length,0)
+})
+
+test('probe cancels if the phone is disabled, replaced, expired, logged out or removed during delay',async()=>{
+ for(const change of ['disable','rotate','expire','logout','delete']){
+  const {send,sent,rows,path,expire,rotate}=await probeFixture()
+  const result=await send({},async()=>{
+   const account=rows.get(path).value
+   if(change==='disable')delete account.sessions[0].push
+   if(change==='rotate')await rotate()
+   if(change==='expire')expire()
+   if(change==='logout')account.sessions.shift()
+   if(change==='delete')rows.delete(path)
+  })
+  assert.ok(result.code>=400)
+  assert.equal(sent.length,0)
+ }
+})
