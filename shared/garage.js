@@ -77,7 +77,7 @@ export async function activeGarage(req,store,now=Date.now,review=false){
 }
 
 export const accountKey=(secret,email)=>createHmac('sha256',secret).update(JSON.stringify(['email',email])).digest('hex')
-export const reviewAddress=value=>typeof value==='string' && value.trim().toLowerCase().endsWith('@review.invalid')
+export const reviewAddress=value=>typeof value==='string' && /@(?:sync\.)?review\.invalid$/i.test(value.trim())
 
 export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory,push,invoices,review=null,waitForLock=()=>wait(8000)}) {
  if(!secret || secret.length<32)throw new Error('Missing garage secret')
@@ -87,7 +87,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
   invoices=review.invoices
  }
  // Reserved addresses cannot register with the customer service, even when review is disabled.
- const allowedEmail=email=>review?email===review.email:!reviewAddress(email)
+ const allowedEmail=email=>review?(email===review.email||review.isWorkspace?.(email)===true):!reviewAddress(email)
  const newCode=(purpose,ticket)=>review?review.codeFor(purpose,ticket):String(randomInt(1000000)).padStart(6,'0')
  const currentUser=req=>activeGarage(req,store,now,!!review)
  const mac = (...args) => createHmac('sha256',secret).update(JSON.stringify(args)).digest('hex')
@@ -142,7 +142,7 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
    }catch{return fail(400,'Neplatný požadavek.')}
 
    if(data.action==='sync'){
-    if(review)return fail(403,'Synchronizace není pro ukázkový účet dostupná.')
+    if(review&&!review.isWorkspace?.(data.account))return fail(403,'Synchronizace není pro sdílený ukázkový účet dostupná.')
     if(!session||!data.account||!data.profileId)return fail(401,'Přihlaste se znovu.')
     const writing=Object.hasOwn(data,'snapshot')
     const fields=writing?['action','account','profileId','revision','snapshot']:['action','account','profileId']
