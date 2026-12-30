@@ -3,13 +3,16 @@ import {get,put,del,BlobPreconditionFailedError} from '@vercel/blob'
 
 export function privateStore(prefix){
  const pathFor=key=>prefix+'/'+key+'.json'
+ // Read the original review JSON. A compressed response can have a different
+ // ETag than the stored object. Keep the exact ETag for conditional PUT/DELETE.
+ const reviewRead=prefix.startsWith('moje-garaz/review/')?{headers:{'Accept-Encoding':'identity'}}:{}
  return {
   async remove(key,etag){
    if(!etag||!/^accounts\/[a-f0-9]{64}$/.test(key))throw Error('Invalid account')
    await del(pathFor(key),{ifMatch:etag})
   },
   async read(key){
-   const result=await get(pathFor(key),{access:'private',useCache:false})
+   const result=await get(pathFor(key),{access:'private',useCache:false,...reviewRead})
    if(!result)return null
    if(result.statusCode!==200 || !result.blob.etag)throw new Error('Storage unavailable')
    return {value:await new Response(result.stream).json(),etag:result.blob.etag}
