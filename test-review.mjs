@@ -332,3 +332,245 @@ if(process.env.REVIEW_UI_HTML) test('Packaged iPhone UI: new code, sign-in, exam
   assert.equal(outbound,0)
  }finally{w.close()}
 })
+
+// Workspaces use the review-only backend. No live inbox, session or profile is used.
+async function workspace(){
+ const issued=await call(inbox,new URLSearchParams({...credentials,action:'workspace'}).toString())
+ assert.equal(issued.status,200)
+ const address=issued.data.match(/<code>([^<]+)<\/code>/)?.[1]
+ assert.ok(address?.endsWith('@sync.review.invalid'))
+ assert.ok(!issued.data.includes(password))
+ assert.ok(issued.data.includes('value="'+address+'"'))
+ assert.ok(!issued.data.includes('Create test address'))
+ return address
+}
+async function workspaceCode(address,purpose='Sign in'){
+ const message=await call(inbox,{email:address,password})
+ assert.equal(message.status,200)
+ const digits=message.data.match(new RegExp('<b>'+purpose+'</b><output>([0-9]{6})</output>'))?.[1]
+ assert.ok(digits)
+ return digits
+}
+async function workspaceLogin(address){
+ const pending=await call(garage,{...start,email:address})
+ assert.equal(pending.status,200)
+ const code=await workspaceCode(address)
+ const signed=await call(garage,{action:'verify',requestId:pending.data.requestId,code})
+ assert.equal(signed.status,200)
+ assert.ok(signed.cookie?.startsWith('__Host-pgex-garage=review.'))
+ return signed
+}
+test('Only the authenticated review inbox can create separate sync test addresses',async()=>{
+ advance(3601)
+ const base=writes.length
+ assert.equal((await call(inbox,{action:'workspace',email,password:'x'})).status,403)
+ const one=await workspace(),two=await workspace()
+ assert.notEqual(one,two)
+ assert.ok(!(await call(inbox,credentials)).data.includes(one))
+ assert.equal((await call(inbox,{action:'workspace',email:one,password})).status,403)
+ const invalid='f'.repeat(64)+'@sync.review.invalid'
+ assert.equal((await call(garage,{...start,email:invalid})).status,400)
+ assert.equal((await call(inbox,{email:invalid,password})).status,403)
+ const main=await login()
+ assert.equal((await call(garage,{action:'sync',account:email,profileId:main.data.profileId},main.cookie)).status,403)
+ const a=await workspaceLogin(one),b=await workspaceLogin(two)
+ const read={action:'sync',account:one,profileId:a.data.profileId}
+ const snapshot={cars:[{name:'Review test',year:'2021',km:'1701'}],drafts:[],reminders:[],removed:[]}
+ assert.equal((await call(garage,{...read,revision:0,snapshot},a.cookie)).data.revision,1)
+ for(const other of [main,b]){
+  assert.equal((await call(garage,read,other.cookie)).status,401)
+  assert.equal((await call(garage,{...read,revision:1,snapshot},other.cookie)).status,401)
+ }
+ const other={action:'sync',account:two,profileId:b.data.profileId}
+ assert.equal((await call(garage,other,b.cookie)).data.snapshot.cars.length,0)
+ assert.equal((await call(garage,{...read,profileId:b.data.profileId},a.cookie)).status,401)
+ assert.equal((await call(inquiry,{...payload,account:one},b.cookie)).status,401)
+ assert.equal((await call(inquiry,{...payload,account:one},a.cookie)).status,200)
+ assert.equal((await call(inquiry,JSON.stringify({...payload,account:undefined,email:one}))).status,400)
+ const c=await call(garage,{action:'deleteStart',account:one},a.cookie)
+ assert.equal(c.status,200)
+ assert.ok(!(await call(inbox,{email:two,password})).data.includes('<output>'))
+ const code=await workspaceCode(one,'Delete this test account')
+ assert.equal((await call(garage,{action:'deleteConfirm',requestId:c.data.requestId,account:one,code},a.cookie)).data.deleted,true)
+ assert.equal((await call(garage,read,a.cookie)).status,401)
+ assert.equal((await call(garage,other,b.cookie)).status,200)
+ assert.ok(writes.slice(base).every(path=>path.startsWith('moje-garaz/review/v1/'+id+'/')))
+ assert.equal(outbound,0)
+})
+test('Sync reviewer can sign in on two clients and clean up without changing the shared sample',async()=>{
+ advance(3601)
+ const address=await workspace()
+ const a=await workspaceLogin(address)
+ advance(61)
+ const b=await workspaceLogin(address)
+ assert.notEqual(a.cookie,b.cookie)
+ assert.equal(a.data.profileId,b.data.profileId)
+ const read={action:'sync',account:address,profileId:a.data.profileId}
+ const snapshot=(await call(garage,read,a.cookie)).data.snapshot
+ snapshot.cars.push({name:'Test',km:'100',year:'2024'})
+ assert.equal((await call(garage,{...read,revision:0,snapshot},a.cookie)).status,200)
+ const data=(await call(garage,read,b.cookie)).data
+ assert.deepEqual(data.snapshot,snapshot)
+ data.snapshot.cars[0].km='101'
+ assert.equal((await call(garage,{...read,revision:data.revision,snapshot:data.snapshot},b.cookie)).data.revision,2)
+ const stale=await call(garage,{...read,revision:1,snapshot},a.cookie)
+ assert.ok(stale.data.conflict)
+ assert.equal(stale.data.snapshot.cars[0].km,'101')
+ snapshot.cars=[]
+ assert.equal((await call(garage,{...read,revision:2,snapshot},b.cookie)).status,200)
+ assert.equal((await call(garage,read,a.cookie)).data.snapshot.cars.length,0)
+ process.env.PGEX_APP_REVIEW_SHA256=''
+ try {
+  assert.equal((await call(garage,read,a.cookie)).status,401)
+  assert.equal((await call(inquiry,{...payload,account:address},b.cookie)).status,401)
+ } finally {process.env.PGEX_APP_REVIEW_SHA256=verifier}
+ assert.equal(outbound,0)
+})
+
+if(process.env.REVIEW_UI_HTML && process.env.REVIEW_SYNC_UI==='1') test('Two packaged iPhone interfaces, review login, offline conflict, lost receipt and cleanup',async()=>{
+ const {readFileSync}=await import('node:fs')
+ const {createRequire}=await import('node:module')
+ const {JSDOM,VirtualConsole}=createRequire(process.env.REVIEW_UI_PACKAGE)('jsdom')
+ const ui=readFileSync(process.env.REVIEW_UI_HTML,'utf8')
+ const errors=[],windows=[]
+ advance(3601)
+ const address=await workspace()
+ let conflicts=0,submissions=0,commits=0
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+ async function until(fn,what){
+  for(let n=0;n<200;n++){
+   if(errors.length)throw errors.shift()
+   if(fn())return
+   await sleep(20)
+  }
+  assert.fail('Timed out: '+what)
+ }
+ async function client(){
+  const state={disconnect:false,loseReceipt:false,blockWrite:false,waiting:false}
+  let cookie=''
+  async function send(w,{route,id,body}){
+   if(route==='clearAlerts'&&!id){state.cleared=true;return}
+   if(route==='device'){
+    if(id)w.garageReply(id,200,{ok:true})
+    return
+   }
+   if(route==='inquiry')submissions++
+   assert.equal(route,'garage')
+   if(state.disconnect){w.garageReply(id,0,{});return}
+   const writing=body?.action==='sync'&&body.snapshot
+   if(writing&&state.blockWrite){
+    state.waiting=true
+    await until(()=>!state.blockWrite,'release first client')
+    state.waiting=false
+   }
+   const response=await call(garage,body??undefined,cookie)
+   if(response.cookie)cookie=response.cookie
+   if(response.data?.conflict)conflicts++
+   else if(writing&&response.status===200){
+    commits++
+    if(state.loseReceipt){state.loseReceipt=false;w.garageReply(id,0,{});return}
+   }
+   w.garageReply(id,response.status,response.data)
+  }
+  const vc=new VirtualConsole()
+  vc.on('jsdomError',e=>errors.push(e))
+  const {window:w}=new JSDOM(ui,{url:'https://test.invalid/',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){
+   w.TextEncoder=TextEncoder;w.scrollTo=()=>{};w.pgexNativeAlerts=true
+   w.webkit={messageHandlers:{garage:{postMessage:msg=>Promise.resolve().then(()=>send(w,JSON.parse(msg))).catch(e=>errors.push(e))}}}
+  }})
+  windows.push(w)
+  const d=w.document
+  const get=()=>JSON.parse(w.localStorage.getItem('pgex-garage-v1/'+address))
+  const visible=s=>d.body.textContent.includes(s)
+  const show=s=>until(()=>visible(s),s)
+  const tap=async label=>{
+   const find=()=>[...d.querySelectorAll('button')].find(b=>!b.disabled&&(b.getAttribute('aria-label')||b.textContent.trim())===label)
+   await until(find,label);find().click();await sleep(35)
+  }
+  const field=async(name,value)=>{
+   const el=()=>d.querySelector('[name="'+name+'"]')
+   await until(el,name)
+   const f=el()
+   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(f),'value').set.call(f,value)
+   for(const event of ['input','change'])f.dispatchEvent(new w.Event(event,{bubbles:true}))
+   await sleep(25)
+   assert.ok(f.value===value,'form input retained')
+  }
+  await field('email',address);await tap('Poslat ověřovací kód')
+  await until(()=>d.querySelector('[name="code"]'),'code field')
+  await field('code',await workspaceCode(address));await tap('Otevřít garáž')
+  await show('Škoda Octavia · DEMO')
+  await tap('Můj účet');await show('Synchronizace garáže')
+  assert.ok(!get()?.cloud?.on)
+  await tap('Zapnout synchronizaci');await show('Synchronizováno v')
+  await tap('Zpět')
+  return {state,show,get,tap,field,close(){w.close()},online(){state.disconnect=false;w.dispatchEvent(new w.Event('online'))}}
+ }
+ try{
+  let a=await client()
+  await a.tap('Přidat vůz');await a.field('car','SYNC TEST');await a.field('km','1000');await a.tap('Přidat do garáže')
+  await until(()=>a.get().cloud.base.cars.some(c=>c.name==='SYNC TEST'),'first saved car')
+  await a.tap('Poptat servis');await a.tap('Uložit koncept')
+  await until(()=>a.get().cloud.base.drafts.length===1,'first saved draft')
+  await a.tap('Zakázka')
+  // An Apple reviewer may have just one device. Sign out of the disposable
+  // profile and recover its data from the account in a completely fresh UI.
+  await a.tap('Můj účet');await a.tap('Odhlásit se')
+  await a.show('Přihlášení')
+  assert.equal(a.get(),null);assert.equal(a.state.cleared,true)
+  a.close()
+  advance(61)
+  a=await client()
+  await a.tap('Škoda Octavia · DEMO');await a.tap('SYNC TEST')
+  await a.show('1000 km');await a.show('Pokračovat v poptávce')
+  assert.equal(a.get().drafts.length,1)
+  advance(61)
+  const b=await client()
+  assert.equal(b.get().cloud.base.drafts.length,1)
+  await b.tap('Škoda Octavia · DEMO');await b.tap('SYNC TEST')
+  await b.show('1000 km')
+  a.state.disconnect=true
+  await a.tap('Upravit tachometr a rok výroby');await a.field('km','1234');await a.tap('Uložit údaje')
+  await a.show('Synchronizace se nezdařila')
+  const car=c=>c.cars.find(v=>v.name==='SYNC TEST')
+  assert.equal(car(a.get()).km,'1234')
+  assert.equal(car(a.get().cloud.base).km,'1000')
+  await b.tap('Upravit tachometr a rok výroby');await b.field('year','2020');await b.tap('Uložit údaje')
+  await until(()=>car(b.get().cloud.base)?.year==='2020','year saved on second device')
+  a.online()
+  await until(()=>car(a.get().cloud.base)?.year==='2020'&&car(a.get().cloud.base)?.km==='1234','reconnected and merged')
+  await b.tap('Obnovit');await b.show('1234 km')
+  // Hold one write until the other client has committed its own edit at the same revision.
+  a.state.blockWrite=true
+  await a.tap('Pokračovat v poptávce');await a.field('service','Diagnostika');await a.tap('Uložit koncept')
+  await until(()=>a.state.waiting,'first client waiting')
+  await b.tap('Pokračovat v poptávce');await b.field('service','Pneuservis');await b.tap('Uložit koncept')
+  await until(()=>b.get().cloud.base.drafts[0]?.service==='Pneuservis','second change won race')
+  a.state.blockWrite=false
+  await until(()=>a.get().cloud.base.drafts.length===2,'preserve conflicting drafts')
+  assert.ok(conflicts>0)
+  await b.tap('Obnovit')
+  await until(()=>b.get().cloud.base.drafts.length===2,'both drafts restored')
+  for(const instance of [a,b]){
+   assert.deepEqual(instance.get().drafts.map(d=>d.service).sort(),['Diagnostika','Pneuservis'])
+   assert.equal(new Set(instance.get().drafts.map(d=>d.key)).size,2)
+  }
+  const before=commits
+  b.state.loseReceipt=true
+  await b.tap('Upravit tachometr a rok výroby');await b.field('km','1500');await b.tap('Uložit údaje')
+  await b.show('Synchronizace se nezdařila')
+  assert.equal(commits,before+1)
+  b.online()
+  await until(()=>car(b.get().cloud.base)?.km==='1500','confirmed after lost acknowledgement')
+  assert.equal(commits,before+1)
+  await a.tap('Obnovit');await a.show('1500 km')
+  assert.equal(a.get().drafts.length,2)
+  await b.tap('SYNC TEST');await b.tap('Odebrat SYNC TEST');await b.tap('Odebrat z garáže')
+  await until(()=>b.get().cloud.base.drafts.length===0,'draft cleanup')
+  await a.tap('Obnovit')
+  await until(()=>!car(a.get())&&!a.get().drafts.length,'deletion reached first screen')
+  assert.equal(a.get().cars.length,1)
+  assert.equal(a.get().cars[0].name,'Škoda Octavia · DEMO')
+  assert.equal(outbound,0);assert.equal(submissions,0);assert.equal(errors.length,0)
+ }finally{windows.forEach(w=>w.close())}
+})
