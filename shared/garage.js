@@ -1,4 +1,5 @@
 import {createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto'
+import {setTimeout as wait} from 'node:timers/promises'
 import {isIP} from 'node:net'
 import {androidToken} from './fcm.js'
 import {validEmail} from './inquiry.js'
@@ -77,7 +78,7 @@ export async function activeGarage(req,store,now=Date.now,review=false){
 export const accountKey=(secret,email)=>createHmac('sha256',secret).update(JSON.stringify(['email',email])).digest('hex')
 export const reviewAddress=value=>typeof value==='string' && value.trim().toLowerCase().endsWith('@review.invalid')
 
-export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory,push,invoices,review=null}) {
+export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,history,eraseHistory,push,invoices,review=null,waitForLock=()=>wait(8000)}) {
  if(!secret || secret.length<32)throw new Error('Missing garage secret')
  // The review tenant can use only its own sample document and session switch.
  if(review){
@@ -180,8 +181,10 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     if(!session||!data.account)return fail(401,'Přihlaste se znovu.')
     const who=await currentUser(req)
     if(!who||who.email!==data.account||who.profileId!==data.profileId)return fail(401,'Přihlaste se znovu.')
-    if(!['enable','disable','refresh','state','events'].includes(data.mode)||
-       Object.keys(data).some(k=>!['action','account','profileId','mode','token','platform','watch'].includes(k)))return fail(400,invalid)
+    const probe=data.mode==='probe'
+    const fields=['action','account','profileId','mode','platform','watch',probe?'probe':'token']
+    if(!['enable','disable','refresh','state','events','probe'].includes(data.mode)||
+       Object.keys(data).some(k=>!fields.includes(k)))return fail(400,invalid)
     if(data.platform!==undefined&&data.platform!=='android')return fail(400,invalid)
     const android=data.platform==='android'
     if(data.watch!==undefined&&(!android||typeof data.watch!=='string'||
@@ -190,6 +193,33 @@ export function createGarageHandler({store,secret,sendCode,now=Date.now,follow,h
     const active=s=>s.expires>now()&&equal(s.digest,session.digest)
     const current=(await store.read(session.path))?.value?.sessions?.find(active)
     if(!current)return fail(401,'Přihlaste se znovu.')
+    if(probe){
+     if(review||!android||!data.watch||typeof data.probe!=='string'||!/^[a-f0-9]{32}$/.test(data.probe))return fail(400,invalid)
+     const notReady=()=>fail(409,'Přímá oznámení zatím nejsou na tomto telefonu aktivní.')
+     const binding=current.push
+     if(!available||!push.probe||binding?.watch!==data.watch||await push.inbox(binding)===null)return notReady()
+     // One authenticated installation only. Reserve the cooldown atomically,
+     // across all sessions on this profile. No order, invoice or inbox writes.
+     const limit=await update(store,session.path,account=>{
+      const match=account?.sessions?.find(active)?.push
+      if(account?.id!==who.profileId||match?.lease!==binding.lease||match.watch!==data.watch)return {result:false}
+      const ts=now(),times=recent(account.notificationTests,ts)
+      if(times.length>=10)return {result:retry(times[0]+hour,ts)}
+      if(times.at(-1)>ts-60000)return {result:retry(times.at(-1)+60000,ts)}
+      return {next:{...account,notificationTests:[...times,ts]},result:true}
+     })
+     if(limit===false)return notReady()
+     if(typeof limit==='number')return throttled(limit)
+     // Let the user lock the screen. Check authorization and the device lease
+     // again afterwards, including logout, account deletion and opt-out.
+     await waitForLock()
+     const latest=(await store.read(session.path))?.value
+     const target=latest?.sessions?.find(active)?.push
+     if(latest?.id!==who.profileId||target?.lease!==binding.lease||target.watch!==data.watch||
+        target.token!==binding.token)return notReady()
+     if(!await push.probe(target,data.probe))return fail(503,'Zkušební oznámení se nepodařilo odeslat.')
+     return ok({accepted:true})
+    }
     if(data.mode==='events'){
      if(!android||!data.watch||data.token!==undefined)return fail(400,invalid)
      const events=available&&current.push?.watch===data.watch?await push.inbox(current.push):null

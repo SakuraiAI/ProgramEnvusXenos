@@ -102,6 +102,10 @@ export function garagePush(store,provider,now=Date.now,google=null){
   }))
   return retry
  }
- return {enabled,supports,bind,retire,recipients,deliver,inbox}
+ async function probe(binding,nonce){
+  if(!google||typeof nonce!=='string'||!/^[a-f0-9]{32}$/.test(nonce)||await inbox(binding)===null)return false
+  return await google(binding.token,'probe',nonce)==='accepted'
+ }
+ return {enabled,supports,bind,retire,recipients,deliver,inbox,probe}
 }
 export const livePush=garagePush(privateStore('moje-garaz/v1/live'),appleProvider(),Date.now,googleProvider())
